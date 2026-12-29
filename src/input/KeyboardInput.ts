@@ -17,8 +17,8 @@ export interface KeyBindings {
 export const DEFAULT_BINDINGS: KeyBindings = {
   axes: {
     pitch: { negative: ['KeyW'], positive: ['KeyS'] }, // W = nose down, like pushing a stick forward
-    roll: { negative: ['KeyA'], positive: ['KeyD'] },
-    yaw: { negative: ['KeyQ'], positive: ['KeyE'] },
+    roll: { negative: ['KeyQ'], positive: ['KeyE'] },
+    yaw: { negative: ['KeyA'], positive: ['KeyD'] },
     // Thumb rests on Space (brake), pinky on Shift (boost). Not Ctrl: Ctrl+W closes the tab.
     throttle: { negative: ['Space'], positive: ['ShiftLeft'] },
   },
@@ -66,6 +66,7 @@ export class KeyboardInput implements ActionSource {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.target instanceof HTMLInputElement) return; // typing in a tuning field shouldn't steer
     this.pressed.add(e.code);
   };
 

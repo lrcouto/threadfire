@@ -1,8 +1,15 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { AimCamera } from '../camera/AimCamera';
 import { ActionsHud } from '../debug/ActionsHud';
+import { TuningPanel } from '../debug/TuningPanel';
 import { Dragon } from '../entities/Dragon';
+import { HeadAim } from '../entities/HeadAim';
+import { FlightModel } from '../flight/FlightModel';
 import { KeyboardInput } from '../input/KeyboardInput';
+import { createTestArena } from '../world/testArena';
+
+/** Distance along the line of sight where the head's aim and the crosshair meet. */
+const AIM_RANGE = 150;
 
 /**
  * Owns the renderer, scene, camera and frame loop.
@@ -14,8 +21,12 @@ export class Game {
   readonly renderer: THREE.WebGLRenderer;
 
   private readonly timer = new THREE.Timer();
-  private readonly controls: OrbitControls; // debug camera; replaced by a follow camera in task 1.5
+  private readonly aimCamera: AimCamera;
   private readonly dragon = new Dragon();
+  private readonly flight = new FlightModel();
+  private readonly headAim = new HeadAim();
+  private readonly aimPoint = new THREE.Vector3();
+  private readonly crosshair: HTMLDivElement;
   private readonly input = new KeyboardInput();
   private readonly hud: ActionsHud;
 
@@ -25,24 +36,29 @@ export class Game {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     container.appendChild(this.renderer.domElement);
 
-    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
-    this.camera.position.set(5, 4, 7);
+    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 3000);
 
-    this.scene.background = new THREE.Color(0x202025);
+    const sky = 0x202025;
+    this.scene.background = new THREE.Color(sky);
+    // Fog fades distant things into the sky color: depth cue, and very PS1/N64.
+    this.scene.fog = new THREE.Fog(sky, 300, 1500);
     this.addLights();
+    this.scene.add(createTestArena());
     this.addDebugHelpers();
 
-    this.dragon.root.position.y = 2;
+    this.dragon.root.position.set(0, 20, 0);
     this.dragon.root.add(new THREE.AxesHelper(1.5)); // child, so it shows the dragon's local axes
+    this.dragon.head.add(breathLine()); // debug: where the head points
     this.scene.add(this.dragon.root);
+    this.flight.launch(this.dragon.root);
 
-    // OrbitControls owns the camera's orientation: aim it through controls.target.
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.copy(this.dragon.root.position);
-    this.controls.enableDamping = true; // needs controls.update() every frame
-    this.controls.update();
+    this.aimCamera = new AimCamera(this.camera, this.renderer.domElement);
 
     this.hud = new ActionsHud(container);
+    new TuningPanel({ flight: this.flight, head: this.headAim, camera: this.aimCamera, keyboard: this.input });
+    this.crosshair = document.createElement('div');
+    this.crosshair.className = 'crosshair';
+    container.appendChild(this.crosshair);
 
     window.addEventListener('resize', this.onResize);
   }
@@ -53,7 +69,9 @@ export class Game {
 
   private frame(timestamp: number): void {
     this.timer.update(timestamp);
-    const dt = this.timer.getDelta(); // seconds since last frame
+    // Seconds since last frame, capped: after a stall or a background tab, one huge
+    // step would teleport the dragon.
+    const dt = Math.min(this.timer.getDelta(), 0.1);
     this.update(dt);
     this.render();
   }
@@ -61,18 +79,24 @@ export class Game {
   private update(dt: number): void {
     this.input.update(dt);
     const a = this.input.actions;
-    this.hud.show(a);
 
-    // Temporary until the flight model (task 1.4): turn the dragon in place.
-    // rotateX/Y/Z turn around the object's own (local) axes. Forward is -Z, so:
-    // +X rotation = nose up, -Z rotation = roll right, -Y rotation = yaw right.
-    const turnRate = 2; // radians per second at full input
     const d = this.dragon.root;
-    d.rotateX(a.pitch * turnRate * dt);
-    d.rotateZ(-a.roll * turnRate * dt);
-    d.rotateY(-a.yaw * turnRate * dt);
+    this.flight.update(dt, a, d);
+    this.aimCamera.update(d.position); // after the dragon moved, so the camera doesn't lag a frame
 
-    this.controls.update();
+    // The head aims at a point far along the camera's line of sight, so the breath line
+    // and the crosshair converge there.
+    this.aimPoint.copy(this.camera.position).addScaledVector(this.aimCamera.aimDirection, AIM_RANGE);
+    this.headAim.update(dt, this.aimPoint, this.dragon);
+    this.crosshair.classList.toggle('out-of-reach', !this.headAim.inReach);
+
+    this.hud.show(a, {
+      speed: this.flight.speed.toFixed(1) + (this.flight.hovering ? '  HOVER' : ''),
+      altitude: d.position.y.toFixed(1),
+      bank: `${deg(this.flight.bank)}°`,
+      head: `${deg(this.headAim.yaw)}° / ${deg(this.headAim.pitch)}°`,
+      mouse: this.aimCamera.locked ? 'captured (Esc releases)' : 'click to capture',
+    });
   }
 
   private render(): void {
@@ -95,7 +119,18 @@ export class Game {
 
   private addDebugHelpers(): void {
     // Y-up, right-handed; axes are X red, Y green, Z blue.
-    this.scene.add(new THREE.GridHelper(10, 10));
-    this.scene.add(new THREE.AxesHelper(2));
+    this.scene.add(new THREE.GridHelper(2000, 200)); // 10-unit cells: enough to feel speed
+    this.scene.add(new THREE.AxesHelper(5));
   }
+}
+
+const deg = (rad: number) => THREE.MathUtils.radToDeg(rad).toFixed(0);
+
+/** Debug: a line from the snout straight ahead of the head, standing in for the breath weapon. */
+function breathLine(): THREE.Line {
+  const geometry = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, -0.05, -0.95),
+    new THREE.Vector3(0, -0.05, -AIM_RANGE),
+  ]);
+  return new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: 0xffd060 }));
 }

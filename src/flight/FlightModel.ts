@@ -1,0 +1,177 @@
+import * as THREE from 'three';
+import type { FlightActions } from '../input/actions';
+
+/**
+ * Every number that shapes how flight feels. Rates are radians per second,
+ * speeds units per second (the dragon is ~5 units long), and "response"
+ * values are 1/seconds: higher = reaches its target faster.
+ * Later, dragon stats (agility, stability) will map onto these.
+ */
+export interface FlightParams {
+  maxPitchRate: number;
+  maxRollRate: number;
+  maxYawRate: number;
+  /** How quickly turn rates follow the input. Lower = heavier dragon. */
+  rateResponse: number;
+  /** Heading change (rad/s) at a 90° bank: what makes banking turn the dragon. */
+  bankTurnRate: number;
+  /** How strongly the dragon rolls back to wings-level with no pitch/roll input. 0 = off. */
+  autoLevel: number;
+
+  cruiseSpeed: number;
+  boostSpeed: number;
+  brakeSpeed: number;
+  /** How quickly speed reaches its target (cruise/boost/brake). */
+  speedResponse: number;
+  /** Speed gained per second diving straight down (and lost climbing). 0 = off. */
+  gravityEffect: number;
+  /** How quickly the direction of travel follows the nose. Lower = more drift. */
+  grip: number;
+  /** Seconds of holding full brake before the dragon slows to a hover. */
+  hoverDelay: number;
+
+  /** Temporary floor until real collision (M2). */
+  minAltitude: number;
+}
+
+// Tuned by hand in the tuning panel, 2026-12-29.
+export const DEFAULT_FLIGHT_PARAMS: FlightParams = {
+  maxPitchRate: 2,
+  maxRollRate: 4.25,
+  maxYawRate: 3.5,
+  rateResponse: 11,
+  bankTurnRate: 1.85,
+  autoLevel: 1,
+
+  cruiseSpeed: 60,
+  boostSpeed: 115,
+  brakeSpeed: 20,
+  speedResponse: 3.5,
+  gravityEffect: 26,
+  grip: 4,
+  hoverDelay: 0.8,
+
+  minAltitude: 1,
+};
+
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Arcade flight: reads FlightActions, moves and rotates an Object3D.
+ * Knows nothing about input devices or about what the object looks like.
+ * Local frame of the object: forward -Z, up +Y, right +X.
+ */
+export class FlightModel {
+  params: FlightParams;
+
+  /** Current turn rates around the local axes (x = pitch, y = yaw, z = roll), as rotation angles per second. */
+  readonly angularVelocity = new THREE.Vector3();
+  readonly velocity = new THREE.Vector3();
+  speed: number;
+  /** Radians, + = banked right (right wing down), range -π..π. Updated every frame; handy for the HUD. */
+  bank = 0;
+  /** True while full brake has been held long enough to hover (for animation, HUD). */
+  hovering = false;
+
+  private brakeHeldFor = 0;
+
+  // Scratch objects, reused every frame to avoid allocating garbage in the loop.
+  private readonly forward = new THREE.Vector3();
+  private readonly right = new THREE.Vector3();
+  private readonly up = new THREE.Vector3();
+  private readonly targetRates = new THREE.Vector3();
+  private readonly turn = new THREE.Quaternion();
+
+  constructor(params: FlightParams = DEFAULT_FLIGHT_PARAMS) {
+    this.params = { ...params };
+    this.speed = this.params.cruiseSpeed;
+  }
+
+  update(dt: number, a: FlightActions, obj: THREE.Object3D): void {
+    const p = this.params;
+    this.readAxes(obj);
+
+    // How level the nose is: 1 = horizontal, 0 = straight up/down. Bank-to-turn and
+    // auto-level fade out near vertical, where "bank" stops meaning anything.
+    const horizontal = 1 - Math.abs(this.forward.y);
+    this.bank = Math.atan2(-this.right.y, this.up.y);
+
+    // Hover: keep holding full brake and the dragon slows to a standstill.
+    this.brakeHeldFor = a.throttle <= -0.99 ? this.brakeHeldFor + dt : 0;
+    this.hovering = this.brakeHeldFor >= p.hoverDelay;
+
+    // 1. Target turn rates from input. Rotation signs: +X = nose up, -Y = yaw right, -Z = roll right.
+    this.targetRates.set(a.pitch * p.maxPitchRate, -a.yaw * p.maxYawRate, -a.roll * p.maxRollRate);
+
+    // 4. Auto-level: only with hands off pitch and roll, so it never fights a turn or a loop.
+    if (Math.abs(a.roll) < 0.05 && Math.abs(a.pitch) < 0.05) {
+      const correction = this.bank * p.autoLevel * horizontal; // banked right → roll left
+      this.targetRates.z = THREE.MathUtils.clamp(this.targetRates.z + correction, -p.maxRollRate, p.maxRollRate);
+      // While hovering, also bring the nose back to horizontal.
+      if (this.hovering) {
+        const noseUp = Math.asin(THREE.MathUtils.clamp(this.forward.y, -1, 1));
+        this.targetRates.x = THREE.MathUtils.clamp(-noseUp * p.autoLevel, -p.maxPitchRate, p.maxPitchRate);
+      }
+    }
+
+    // Turn rates ease toward the target: this is what gives the dragon some weight.
+    this.angularVelocity.lerp(this.targetRates, smoothing(p.rateResponse, dt));
+
+    // 2. Rotate around the dragon's own axes (quaternion maths underneath: no gimbal lock).
+    obj.rotateX(this.angularVelocity.x * dt);
+    obj.rotateY(this.angularVelocity.y * dt);
+    obj.rotateZ(this.angularVelocity.z * dt);
+
+    // 3. Bank-to-turn: banking swings the heading around the WORLD up axis.
+    // premultiply = rotate in world space; multiply would be local.
+    // Fades out below half brake speed, so rolling while hovering doesn't spin the dragon.
+    const airspeedFactor = THREE.MathUtils.clamp(this.speed / (p.brakeSpeed * 0.5), 0, 1);
+    const headingChange = -Math.sin(this.bank) * p.bankTurnRate * horizontal * airspeedFactor * dt;
+    obj.quaternion.premultiply(this.turn.setFromAxisAngle(WORLD_UP, headingChange));
+
+    this.readAxes(obj);
+
+    // 5. Speed eases toward cruise/boost/brake; diving adds speed, climbing costs it.
+    const targetSpeed = this.hovering
+      ? 0
+      : a.throttle >= 0
+        ? THREE.MathUtils.lerp(p.cruiseSpeed, p.boostSpeed, a.throttle)
+        : THREE.MathUtils.lerp(p.cruiseSpeed, p.brakeSpeed, -a.throttle);
+    this.speed += (targetSpeed - this.speed) * smoothing(p.speedResponse, dt);
+    this.speed -= this.forward.y * p.gravityEffect * dt;
+    // No stalling (rule of cool): a minimum speed, except when hovering on purpose.
+    this.speed = Math.max(this.speed, this.hovering ? 0 : p.brakeSpeed * 0.5);
+
+    // 6. Velocity follows the nose with some grip, so hard turns drift a little.
+    this.velocity.lerp(this.forward.multiplyScalar(this.speed), smoothing(p.grip, dt));
+
+    // 7. Move. Temporary floor until canyon collision exists.
+    obj.position.addScaledVector(this.velocity, dt);
+    if (obj.position.y < p.minAltitude) {
+      obj.position.y = p.minAltitude;
+      this.velocity.y = Math.max(0, this.velocity.y);
+    }
+  }
+
+  /** Point the velocity along the object's nose at cruise speed (e.g. at spawn). */
+  launch(obj: THREE.Object3D): void {
+    this.readAxes(obj);
+    this.speed = this.params.cruiseSpeed;
+    this.velocity.copy(this.forward).multiplyScalar(this.speed);
+  }
+
+  private readAxes(obj: THREE.Object3D): void {
+    const q = obj.quaternion;
+    this.forward.set(0, 0, -1).applyQuaternion(q);
+    this.right.set(1, 0, 0).applyQuaternion(q);
+    this.up.set(0, 1, 0).applyQuaternion(q);
+  }
+}
+
+/**
+ * Fraction to move toward a target this frame for exponential smoothing at `rate` (1/s).
+ * Frame-rate independent, unlike a fixed `lerp(x, target, 0.1)` per frame.
+ */
+function smoothing(rate: number, dt: number): number {
+  return 1 - Math.exp(-rate * dt);
+}

@@ -26,6 +26,11 @@ export class Dragon {
   /** Pivot at the top of the neck; rotating it turns the head (where the weapons are). */
   readonly head = new THREE.Group();
 
+  /** The neck tilts up by this much; the head counter-rotates so 0/0 looks straight ahead. */
+  private readonly neckTilt = 0.25;
+  private readonly neckTiltInverse = new THREE.Quaternion();
+  private readonly headEuler = new THREE.Euler(0, 0, 0, 'YXZ'); // yaw first, then pitch
+
   constructor(options: DragonOptions = {}) {
     const scales = new THREE.MeshStandardMaterial({ color: options.color ?? 0xff7a3d, flatShading: true });
     const membrane = new THREE.MeshStandardMaterial({ color: options.accentColor ?? 0x7a2e1a, flatShading: true });
@@ -37,13 +42,14 @@ export class Dragon {
     // Neck rises slightly forward from the front of the body.
     const neckPivot = new THREE.Group();
     neckPivot.position.set(0, 0.15, -1.0);
-    neckPivot.rotation.x = 0.25; // tilt up
+    neckPivot.rotation.x = this.neckTilt;
     neckPivot.add(box(0.35, 0.35, 0.8, scales, 0, 0, -0.4));
     this.root.add(neckPivot);
 
-    // Head at the end of the neck. Counter-tilt so the head looks straight ahead.
+    // Head at the end of the neck, looking straight ahead (setHeadAngles undoes the neck tilt).
     this.head.position.set(0, 0, -0.8);
-    this.head.rotation.x = -0.25;
+    this.neckTiltInverse.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -this.neckTilt);
+    this.setHeadAngles(0, 0);
     this.head.add(box(0.5, 0.4, 0.6, scales, 0, 0, -0.3));
     this.head.add(box(0.3, 0.22, 0.35, scales, 0, -0.05, -0.75)); // snout: makes "forward" obvious
     for (const side of [-1, 1]) {
@@ -70,6 +76,16 @@ export class Dragon {
     tailPivot.add(box(0.3, 0.3, 1.8, scales, 0, 0, 0.9));
     tailPivot.add(box(0.7, 0.05, 0.4, membrane, 0, 0, 1.8));
     this.root.add(tailPivot);
+  }
+
+  /**
+   * Point the head relative to the body: yaw + = left, pitch + = up, radians.
+   * 0/0 = looking where the body faces, whatever the neck's own tilt is.
+   */
+  setHeadAngles(yaw: number, pitch: number): void {
+    this.headEuler.set(pitch, yaw, 0);
+    // The head's parent is the tilted neck, so undo the tilt: head = tilt⁻¹ · desired.
+    this.head.quaternion.setFromEuler(this.headEuler).premultiply(this.neckTiltInverse);
   }
 
   /** Free GPU resources. Call when the dragon is removed for good. */

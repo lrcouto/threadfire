@@ -1,6 +1,9 @@
 import type { FlightActions } from '../input/actions';
 
-/** Debug overlay that prints the current FlightActions in the top-left corner. */
+/**
+ * Debug overlay in the top-left corner: the current FlightActions plus any
+ * extra labelled values (speed, altitude...).
+ */
 export class ActionsHud {
   private readonly el: HTMLPreElement;
 
@@ -10,13 +13,17 @@ export class ActionsHud {
     container.appendChild(this.el);
   }
 
-  show(a: FlightActions): void {
+  show(a: FlightActions, extra: Record<string, string> = {}): void {
     const n = (v: number) => (v >= 0 ? ' ' : '') + v.toFixed(2);
-    this.el.textContent =
+    let text =
       `pitch    ${n(a.pitch)}\n` +
       `roll     ${n(a.roll)}\n` +
       `yaw      ${n(a.yaw)}\n` +
       `throttle ${n(a.throttle)}\n` +
       `fire     ${a.fire ? 'YES' : ' no'}`;
+    for (const [label, value] of Object.entries(extra)) {
+      text += `\n${label.padEnd(8)} ${value}`;
+    }
+    this.el.textContent = text;
   }
 }

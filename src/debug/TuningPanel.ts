@@ -1,0 +1,94 @@
+import GUI from 'lil-gui';
+import * as THREE from 'three';
+import type { AimCamera } from '../camera/AimCamera';
+import type { HeadAim } from '../entities/HeadAim';
+import type { FlightModel } from '../flight/FlightModel';
+import type { KeyboardInput } from '../input/KeyboardInput';
+
+export interface Tunables {
+  flight: FlightModel;
+  head: HeadAim;
+  camera: AimCamera;
+  keyboard: KeyboardInput;
+}
+
+/** Key that shows/hides the panel: the one left of 1 (`). */
+const TOGGLE_KEY = 'Backquote';
+
+/**
+ * Live sliders for every feel parameter. Changes apply immediately because the
+ * sliders write straight into the objects the game reads each frame.
+ * Toggle with ` (releases the mouse so the sliders can be dragged).
+ */
+export class TuningPanel {
+  private readonly gui = new GUI({ title: 'Tuning  ( ` to hide )' });
+
+  constructor(t: Tunables) {
+    const p = t.flight.params;
+
+    const turning = this.gui.addFolder('Turning (rad/s, 1/s)');
+    turning.add(p, 'maxPitchRate', 0, 5, 0.05).name('pitch rate');
+    turning.add(p, 'maxRollRate', 0, 8, 0.05).name('roll rate');
+    turning.add(p, 'maxYawRate', 0, 4, 0.05).name('yaw rate');
+    turning.add(p, 'rateResponse', 0.5, 30, 0.5).name('rate response');
+    turning.add(p, 'bankTurnRate', 0, 4, 0.05).name('bank → turn');
+    turning.add(p, 'autoLevel', 0, 6, 0.1).name('auto-level');
+
+    const speed = this.gui.addFolder('Speed (units/s)');
+    speed.add(p, 'cruiseSpeed', 5, 80, 1).name('cruise');
+    speed.add(p, 'boostSpeed', 5, 150, 1).name('boost');
+    speed.add(p, 'brakeSpeed', 0, 60, 1).name('brake');
+    speed.add(p, 'speedResponse', 0.1, 10, 0.1).name('speed response');
+    speed.add(p, 'gravityEffect', 0, 60, 1).name('dive/climb effect');
+    speed.add(p, 'grip', 0.5, 20, 0.5).name('grip');
+    speed.add(p, 'hoverDelay', 0, 3, 0.05).name('hover delay (s)');
+
+    // HeadAim stores radians; show degrees through a small getter/setter proxy.
+    const head = this.gui.addFolder('Head aim');
+    const degrees = {
+      get maxYaw() { return Math.round(THREE.MathUtils.radToDeg(t.head.maxYaw)); },
+      set maxYaw(v: number) { t.head.maxYaw = THREE.MathUtils.degToRad(v); },
+      get maxPitch() { return Math.round(THREE.MathUtils.radToDeg(t.head.maxPitch)); },
+      set maxPitch(v: number) { t.head.maxPitch = THREE.MathUtils.degToRad(v); },
+    };
+    head.add(degrees, 'maxYaw', 0, 180, 1).name('reach left/right °');
+    head.add(degrees, 'maxPitch', 0, 90, 1).name('reach up/down °');
+    head.add(t.head, 'response', 1, 40, 0.5).name('turn response');
+
+    const controls = this.gui.addFolder('Controls & camera');
+    controls.add(t.keyboard, 'rampPerSecond', 1, 30, 0.5).name('key ramp (1/s)');
+    controls.add(t.camera, 'sensitivity', 0.0005, 0.01, 0.0001).name('mouse sensitivity');
+    controls.add(t.camera, 'distance', t.camera.minDistance, t.camera.maxDistance, 0.5).name('camera distance').listen();
+    controls.add(t.camera, 'height', 0, 10, 0.1).name('camera height');
+
+    const actions = {
+      copyFlightParams: () => this.copyFlightParams(t.flight),
+      resetAll: () => this.gui.reset(), // back to the values the sliders started with
+    };
+    this.gui.add(actions, 'copyFlightParams').name('📋 copy flight params');
+    this.gui.add(actions, 'resetAll').name('↺ reset to defaults');
+
+    this.gui.hide();
+    window.addEventListener('keydown', this.onKeyDown);
+  }
+
+  dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
+    this.gui.destroy();
+  }
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.code !== TOGGLE_KEY) return;
+    const show = this.gui._hidden;
+    this.gui.show(show);
+    if (show) document.exitPointerLock(); // the sliders need a cursor
+  };
+
+  /** Copy the flight params as a TS object literal, ready to paste over DEFAULT_FLIGHT_PARAMS. */
+  private copyFlightParams(flight: FlightModel): void {
+    const lines = Object.entries(flight.params).map(([k, v]) => `  ${k}: ${+v.toFixed(3)},`);
+    const text = `{\n${lines.join('\n')}\n}`;
+    console.log(text);
+    void navigator.clipboard.writeText(text);
+  }
+}

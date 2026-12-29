@@ -21,3 +21,21 @@ canvas {
   background: rgb(0 0 0 / 0.5);
   pointer-events: none; /* clicks go through to the canvas */
 }
+
+/* Aim point: the camera looks exactly through the screen center. */
+.crosshair {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.8);
+  pointer-events: none;
+}
+
+/* The head can't turn far enough to face the aim point. */
+.crosshair.out-of-reach {
+  background: rgb(255 70 70 / 0.9);
+}
