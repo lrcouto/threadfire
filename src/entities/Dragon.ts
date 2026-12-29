@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 
+/** A sphere in the dragon's local frame, used for collision. */
+export interface CollisionSphere {
+  offset: THREE.Vector3;
+  radius: number;
+}
+
 export interface DragonOptions {
   /** Main scale color. */
   color?: number;
@@ -25,6 +31,17 @@ export class Dragon {
   readonly root = new THREE.Group();
   /** Pivot at the top of the neck; rotating it turns the head (where the weapons are). */
   readonly head = new THREE.Group();
+
+  /**
+   * What collides: a chain of spheres along the spine (body, neck, head with horns).
+   * Wings and tail don't collide, so they can be animated freely and gaps are easier to thread.
+   */
+  readonly collisionSpheres: readonly CollisionSphere[] = [
+    { offset: new THREE.Vector3(0, 0, 0.5), radius: 0.5 }, // hips
+    { offset: new THREE.Vector3(0, 0, -0.5), radius: 0.5 }, // chest
+    { offset: new THREE.Vector3(0, 0.25, -1.4), radius: 0.3 }, // neck
+    { offset: new THREE.Vector3(0, 0.35, -2.15), radius: 0.45 }, // head and horns
+  ];
 
   /** The neck tilts up by this much; the head counter-rotates so 0/0 looks straight ahead. */
   private readonly neckTilt = 0.25;

@@ -29,6 +29,10 @@ export interface FlightParams {
   grip: number;
   /** Seconds of holding full brake before the dragon slows to a hover. */
   hoverDelay: number;
+  /** Fraction of speed lost hitting an obstacle head-on (glancing hits lose less). */
+  bumpSpeedLoss: number;
+  /** How strongly a bump turns the nose away from the surface. 0 = slide along it. */
+  bumpBounce: number;
 
   /** Temporary floor until real collision (M2). */
   minAltitude: number;
@@ -50,6 +54,8 @@ export const DEFAULT_FLIGHT_PARAMS: FlightParams = {
   gravityEffect: 26,
   grip: 4,
   hoverDelay: 0.8,
+  bumpSpeedLoss: 0.6,
+  bumpBounce: 0.3,
 
   minAltitude: 1,
 };
@@ -72,6 +78,8 @@ export class FlightModel {
   bank = 0;
   /** True while full brake has been held long enough to hover (for animation, HUD). */
   hovering = false;
+  /** Seconds since the last bump (for HUD/effects). */
+  sinceBump = Infinity;
 
   private brakeHeldFor = 0;
 
@@ -81,6 +89,7 @@ export class FlightModel {
   private readonly up = new THREE.Vector3();
   private readonly targetRates = new THREE.Vector3();
   private readonly turn = new THREE.Quaternion();
+  private readonly deflected = new THREE.Vector3();
 
   constructor(params: FlightParams = DEFAULT_FLIGHT_PARAMS) {
     this.params = { ...params };
@@ -89,6 +98,7 @@ export class FlightModel {
 
   update(dt: number, a: FlightActions, obj: THREE.Object3D): void {
     const p = this.params;
+    this.sinceBump += dt;
     this.readAxes(obj);
 
     // How level the nose is: 1 = horizontal, 0 = straight up/down. Bank-to-turn and
@@ -151,6 +161,30 @@ export class FlightModel {
       obj.position.y = p.minAltitude;
       this.velocity.y = Math.max(0, this.velocity.y);
     }
+  }
+
+  /**
+   * React to hitting an obstacle. `normal` points out of the obstacle, `depth` is how
+   * far the dragon is inside it. Call after update(), once per contact.
+   */
+  bump(obj: THREE.Object3D, normal: THREE.Vector3, depth: number): void {
+    const p = this.params;
+    obj.position.addScaledVector(normal, depth); // never stay inside
+
+    this.readAxes(obj);
+    const into = -this.forward.dot(normal); // 1 = head-on, ~0 = scraping, < 0 = already leaving
+    if (into <= 0) return;
+
+    this.speed *= 1 - p.bumpSpeedLoss * into;
+    this.sinceBump = 0;
+
+    // Turn the nose away from the surface: remove the part of `forward` that goes into
+    // the obstacle, plus a little extra (bounce). Head-on, this bounces the dragon back.
+    const deflected = this.deflected.copy(this.forward).addScaledVector(normal, into * (1 + p.bumpBounce));
+    if (deflected.lengthSq() < 1e-6) deflected.copy(normal);
+    deflected.normalize();
+    obj.quaternion.premultiply(this.turn.setFromUnitVectors(this.forward, deflected));
+    this.velocity.copy(deflected).multiplyScalar(this.speed);
   }
 
   /** Point the velocity along the object's nose at cruise speed (e.g. at spawn). */

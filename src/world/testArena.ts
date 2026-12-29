@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { BoxCollider, PillarCollider, type Collider } from './colliders';
 
 /**
  * Flight test area: ground, scattered pillars and a ring of gates to thread.
  * The layout comes from a seeded random generator, so it's the same on every load.
- * No collision yet (M2): the dragon passes through everything.
+ * Every obstacle also gets a collider, matching its visible shape.
  */
 
 const ARENA_HALF_SIZE = 600; // pillars spread over 1200 × 1200 units
@@ -14,8 +15,14 @@ const GATE_RING_RADIUS = 350;
 const GATE_CLEAR_RADIUS = 45; // keep random pillars out of the gates
 const SEED = 1234;
 
-export function createTestArena(): THREE.Group {
+export interface Arena {
+  root: THREE.Group;
+  colliders: Collider[];
+}
+
+export function createTestArena(): Arena {
   const arena = new THREE.Group();
+  const colliders: Collider[] = [];
   const random = mulberry32(SEED);
 
   // Ground: a dark plane just under the grid lines (slightly lower so they don't flicker).
@@ -42,6 +49,7 @@ export function createTestArena(): THREE.Group {
     gate.rotation.y = -angle; // posts along the radius, so the opening faces along the ring
     arena.add(gate);
     gates.push(gate.position);
+    colliders.push(...gateColliders(gate));
   }
 
   let placed = 0;
@@ -58,10 +66,25 @@ export function createTestArena(): THREE.Group {
     pillar.scale.set(radius, height, radius);
     pillar.rotation.y = random() * Math.PI; // vary which facet faces you
     arena.add(pillar);
+    colliders.push(new PillarCollider(x, z, radius, height));
     placed++;
   }
 
-  return arena;
+  return { root: arena, colliders };
+}
+
+/** Colliders for a gate's two posts and crossbar, from their world transforms. */
+function gateColliders(gate: THREE.Group): Collider[] {
+  gate.updateMatrixWorld(true);
+  const [left, right, bar] = gate.children as THREE.Mesh[];
+  const colliders: Collider[] = [];
+  for (const post of [left, right]) {
+    const p = post.getWorldPosition(new THREE.Vector3());
+    colliders.push(new PillarCollider(p.x, p.z, post.scale.x, post.scale.y));
+  }
+  const size = (bar.geometry as THREE.BoxGeometry).parameters;
+  colliders.push(new BoxCollider(bar.matrixWorld, new THREE.Vector3(size.width / 2, size.height / 2, size.depth / 2)));
+  return colliders;
 }
 
 /** Two posts and a crossbar; the opening is `width` wide and faces local ±Z. */

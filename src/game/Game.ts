@@ -6,6 +6,7 @@ import { Dragon } from '../entities/Dragon';
 import { HeadAim } from '../entities/HeadAim';
 import { FlightModel } from '../flight/FlightModel';
 import { KeyboardInput } from '../input/KeyboardInput';
+import type { Collider } from '../world/colliders';
 import { createTestArena } from '../world/testArena';
 
 /** Distance along the line of sight where the head's aim and the crosshair meet. */
@@ -27,6 +28,9 @@ export class Game {
   private readonly headAim = new HeadAim();
   private readonly aimPoint = new THREE.Vector3();
   private readonly crosshair: HTMLDivElement;
+  private readonly colliders: Collider[];
+  private readonly contactNormal = new THREE.Vector3();
+  private readonly sphereCenter = new THREE.Vector3();
   private readonly input = new KeyboardInput();
   private readonly hud: ActionsHud;
 
@@ -43,7 +47,9 @@ export class Game {
     // Fog fades distant things into the sky color: depth cue, and very PS1/N64.
     this.scene.fog = new THREE.Fog(sky, 300, 1500);
     this.addLights();
-    this.scene.add(createTestArena());
+    const arena = createTestArena();
+    this.scene.add(arena.root);
+    this.colliders = arena.colliders;
     this.addDebugHelpers();
 
     this.dragon.root.position.set(0, 20, 0);
@@ -82,6 +88,7 @@ export class Game {
 
     const d = this.dragon.root;
     this.flight.update(dt, a, d);
+    this.collide();
     this.aimCamera.update(d.position); // after the dragon moved, so the camera doesn't lag a frame
 
     // The head aims at a point far along the camera's line of sight, so the breath line
@@ -91,12 +98,28 @@ export class Game {
     this.crosshair.classList.toggle('out-of-reach', !this.headAim.inReach);
 
     this.hud.show(a, {
-      speed: this.flight.speed.toFixed(1) + (this.flight.hovering ? '  HOVER' : ''),
+      speed:
+        this.flight.speed.toFixed(1) +
+        (this.flight.hovering ? '  HOVER' : '') +
+        (this.flight.sinceBump < 0.4 ? '  BUMP' : ''),
       altitude: d.position.y.toFixed(1),
       bank: `${deg(this.flight.bank)}°`,
       head: `${deg(this.headAim.yaw)}° / ${deg(this.headAim.pitch)}°`,
       mouse: this.aimCamera.locked ? 'captured (Esc releases)' : 'click to capture',
     });
+  }
+
+  /** Test the dragon's body spheres against every obstacle; bumps push it out and slow it. */
+  private collide(): void {
+    const d = this.dragon.root;
+    for (const sphere of this.dragon.collisionSpheres) {
+      for (const collider of this.colliders) {
+        // Recomputed per collider: a bump moves and turns the dragon.
+        const center = this.sphereCenter.copy(sphere.offset).applyQuaternion(d.quaternion).add(d.position);
+        const depth = collider.resolveSphere(center, sphere.radius, this.contactNormal);
+        if (depth > 0) this.flight.bump(d, this.contactNormal, depth);
+      }
+    }
   }
 
   private render(): void {

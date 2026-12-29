@@ -43,6 +43,10 @@ export class TuningPanel {
     speed.add(p, 'grip', 0.5, 20, 0.5).name('grip');
     speed.add(p, 'hoverDelay', 0, 3, 0.05).name('hover delay (s)');
 
+    const bump = this.gui.addFolder('Bumps');
+    bump.add(p, 'bumpSpeedLoss', 0, 1, 0.05).name('speed loss head-on');
+    bump.add(p, 'bumpBounce', 0, 1.5, 0.05).name('bounce');
+
     // HeadAim stores radians; show degrees through a small getter/setter proxy.
     const head = this.gui.addFolder('Head aim');
     const degrees = {
