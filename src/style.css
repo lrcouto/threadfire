@@ -9,3 +9,15 @@ body {
 canvas {
   display: block; /* removes the gap under inline elements */
 }
+
+.debug-hud {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  margin: 0;
+  padding: 6px 10px;
+  font: 13px/1.4 monospace;
+  color: #cfe;
+  background: rgb(0 0 0 / 0.5);
+  pointer-events: none; /* clicks go through to the canvas */
+}
