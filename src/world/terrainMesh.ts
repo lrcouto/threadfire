@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { HeightField } from './course';
+import type { HeightField } from './heightField';
 import { mulberry32 } from './random';
 
 /** Sandstone layers, bottom to top, repeating. */

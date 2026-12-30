@@ -18,6 +18,8 @@ export interface Tunables {
   bolts: BoltLauncher;
   dashEffects: DashEffects;
   gamepad: GamepadInput;
+  /** Debug line along the course route, when the course is loaded. */
+  routeLine?: THREE.Object3D;
 }
 
 /** Key that shows/hides the panel: the one left of 1 (`). */
@@ -73,6 +75,11 @@ export class TuningPanel {
     controls.add(t.camera, 'sensitivity', 0.0005, 0.01, 0.0001).name('mouse sensitivity');
     controls.add(t.camera, 'distance', t.camera.minDistance, t.camera.maxDistance, 0.5).name('camera distance').listen();
     controls.add(t.camera, 'height', 0, 10, 0.1).name('camera height');
+
+    if (t.routeLine) {
+      const course = this.gui.addFolder('Course');
+      course.add(t.routeLine, 'visible').name('show route');
+    }
 
     const pad = this.gui.addFolder('Gamepad');
     pad.add(t.gamepad, 'deadzone', 0, 0.5, 0.01).name('stick deadzone');

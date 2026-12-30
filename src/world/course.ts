@@ -1,4 +1,8 @@
+import { DEFAULT_OBSTACLE_PARAMS, type ObstacleLayout, type ObstacleParams, placeObstacles } from './obstacles';
 import { fractalNoise2D, mulberry32 } from './random';
+import { type HeightField, sampleHeight } from './heightField';
+
+export { type HeightField, sampleHeight } from './heightField';
 
 /**
  * Procedural flying course: a basin of rolling ground ringed by high cliffs, with
@@ -28,11 +32,9 @@ export interface CourseParams {
   roughness: number;
   /** Height-field grid spacing. Larger = fewer, bigger facets (more low-poly). */
   cellSize: number;
-  /**
-   * Where the soft ceiling starts. Placeholder until obstacles exist; then it
-   * becomes "a little above the tallest obstacle".
-   */
-  ceiling: number;
+  /** The soft ceiling starts this far above the tallest obstacle. */
+  ceilingMargin: number;
+  obstacles: ObstacleParams;
 }
 
 export const DEFAULT_COURSE_PARAMS: CourseParams = {
@@ -46,20 +48,9 @@ export const DEFAULT_COURSE_PARAMS: CourseParams = {
   hills: 8,
   roughness: 2,
   cellSize: 8,
-  ceiling: 230,
+  ceilingMargin: 25,
+  obstacles: DEFAULT_OBSTACLE_PARAMS,
 };
-
-/** A regular grid of heights. Vertex (i, j) is at x = originX + i·cellSize, z = originZ + j·cellSize. */
-export interface HeightField {
-  originX: number;
-  originZ: number;
-  cellSize: number;
-  /** Number of cells along x and z (vertices are one more). */
-  cellsX: number;
-  cellsZ: number;
-  /** Row-major by z: index = j * (cellsX + 1) + i. */
-  heights: Float32Array;
-}
 
 export interface RoutePoint {
   x: number;
@@ -72,7 +63,8 @@ export interface Course {
   field: HeightField;
   /** Closed loop, points 4 units apart: the last connects back to the first. */
   route: RoutePoint[];
-  /** Height where the soft ceiling starts. */
+  obstacles: ObstacleLayout;
+  /** Height where the soft ceiling starts: a little above the tallest obstacle. */
   ceiling: number;
   /** Where to start: on the route, above the ground, facing along it. */
   spawn: { x: number; y: number; z: number; dirX: number; dirZ: number };
@@ -130,15 +122,20 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
     }
   }
 
-  // 4. Spawn on the first route point, facing the next.
+  // 4. Obstacles along the route and scattered off it; the ceiling sits just above the tallest.
+  const boundaryAt = (theta: number) => routeRadiusAt(theta) + p.boundaryMargin;
+  const obstacles = placeObstacles(route, field, seed, boundaryAt, p.obstacles);
+
+  // 5. Spawn on the first route point, facing the next.
   const a = route[0], b = route[1];
   const len = Math.hypot(b.x - a.x, b.z - a.z);
   return {
     seed,
-    params: { ...p },
+    params: { ...p, obstacles: { ...p.obstacles, weights: { ...p.obstacles.weights } } },
     field,
     route,
-    ceiling: p.ceiling,
+    obstacles,
+    ceiling: obstacles.tallest + p.ceilingMargin,
     spawn: {
       x: a.x,
       y: sampleHeight(field, a.x, a.z) + SPAWN_HEIGHT,
@@ -147,26 +144,6 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
       dirZ: (b.z - a.z) / len,
     },
   };
-}
-
-/**
- * Height of the terrain surface at (x, z), exactly as the mesh and the collider
- * see it: each cell is two triangles split along its (i, j)–(i+1, j+1) diagonal.
- * Outside the grid: clamped to the edge.
- */
-export function sampleHeight(field: HeightField, x: number, z: number): number {
-  const fx = Math.min(Math.max((x - field.originX) / field.cellSize, 0), field.cellsX);
-  const fz = Math.min(Math.max((z - field.originZ) / field.cellSize, 0), field.cellsZ);
-  const i = Math.min(Math.floor(fx), field.cellsX - 1);
-  const j = Math.min(Math.floor(fz), field.cellsZ - 1);
-  const u = fx - i, v = fz - j;
-  const row = field.cellsX + 1;
-  const h = field.heights;
-  const h00 = h[j * row + i], h10 = h[j * row + i + 1];
-  const h01 = h[(j + 1) * row + i], h11 = h[(j + 1) * row + i + 1];
-  return v >= u
-    ? h00 + (h11 - h01) * u + (h01 - h00) * v // triangle (i,j) (i,j+1) (i+1,j+1)
-    : h00 + (h10 - h00) * u + (h11 - h10) * v; // triangle (i,j) (i+1,j+1) (i+1,j)
 }
 
 /** A random smooth periodic function of θ: Σ a_k sin(kθ + φ_k), k = 1..count, scaled so its peak |f| is exactly `amplitude`. */

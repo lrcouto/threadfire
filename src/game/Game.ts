@@ -14,7 +14,8 @@ import { KeyboardInput } from '../input/KeyboardInput';
 import { MouseInput } from '../input/MouseInput';
 import type { Collider } from '../world/colliders';
 import { HeightFieldCollider } from '../world/colliders';
-import { generateCourse } from '../world/course';
+import { type Course, generateCourse, sampleHeight } from '../world/course';
+import { createObstacles } from '../world/obstacleMeshes';
 import { createTerrainMesh } from '../world/terrainMesh';
 import { createTestArena } from '../world/testArena';
 
@@ -66,6 +67,7 @@ export class Game {
     this.addLights();
     // World: the procedural course, or the M1 pillar arena with ?arena=test.
     let spawnYaw = 0;
+    let routeLine: THREE.Line | undefined;
     if (new URLSearchParams(window.location.search).get('arena') === 'test') {
       const arena = createTestArena();
       this.scene.add(arena.root);
@@ -75,7 +77,11 @@ export class Game {
     } else {
       const course = generateCourse(COURSE_SEED);
       this.scene.add(createTerrainMesh(course.field, course.seed, course.params.cliffHeight * 0.5));
-      this.colliders = [new HeightFieldCollider(course.field)];
+      const obstacles = createObstacles(course.obstacles, course.seed);
+      this.scene.add(obstacles.root);
+      this.colliders = [new HeightFieldCollider(course.field), ...obstacles.colliders];
+      routeLine = createRouteLine(course);
+      this.scene.add(routeLine);
       this.flight.params.minAltitude = -Infinity; // the terrain collides now
       this.flight.params.ceiling = course.ceiling;
       const { spawn } = course;
@@ -105,6 +111,7 @@ export class Game {
       bolts: this.bolts,
       dashEffects: this.dashEffects,
       gamepad: this.gamepad,
+      routeLine,
     });
     this.crosshair = document.createElement('div');
     this.crosshair.className = 'crosshair';
@@ -212,4 +219,14 @@ function breathLine(): THREE.Line {
     new THREE.Vector3(0, -0.05, -AIM_RANGE),
   ]);
   return new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: 0xffd060 }));
+}
+
+/** Debug: the course route as a line a little above the ground. Hidden until toggled in the panel. */
+function createRouteLine(course: Course): THREE.Line {
+  const points = [...course.route, course.route[0]].map(
+    (p) => new THREE.Vector3(p.x, sampleHeight(course.field, p.x, p.z) + 3, p.z),
+  );
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color: 0x40e0ff }));
+  line.visible = false;
+  return line;
 }

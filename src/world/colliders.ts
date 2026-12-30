@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type HeightField, sampleHeight } from './course';
+import { type HeightField, sampleHeight } from './heightField';
 
 /**
  * Static obstacle shapes, tested against a sphere (the dragon).
@@ -10,7 +10,7 @@ export interface Collider {
   resolveSphere(center: THREE.Vector3, radius: number, outNormal: THREE.Vector3): number;
 }
 
-/** Vertical tapered cylinder standing on y = 0 (matches the arena's pillars). */
+/** Vertical tapered cylinder standing on y = baseY (matches the pillar meshes). */
 export class PillarCollider implements Collider {
   private readonly x: number;
   private readonly z: number;
@@ -18,16 +18,21 @@ export class PillarCollider implements Collider {
   private readonly height: number;
   /** Top radius as a fraction of the base radius. */
   private readonly taper: number;
+  private readonly baseY: number;
+  private readonly local = new THREE.Vector3();
 
-  constructor(x: number, z: number, radius: number, height: number, taper = 0.8) {
+  constructor(x: number, z: number, radius: number, height: number, taper = 0.8, baseY = 0) {
     this.x = x;
     this.z = z;
     this.radius = radius;
     this.height = height;
     this.taper = taper;
+    this.baseY = baseY;
   }
 
-  resolveSphere(c: THREE.Vector3, r: number, outNormal: THREE.Vector3): number {
+  resolveSphere(center: THREE.Vector3, r: number, outNormal: THREE.Vector3): number {
+    // Work with heights measured from the pillar's base.
+    const c = this.local.set(center.x, center.y - this.baseY, center.z);
     if (c.y > this.height + r) return 0; // cheap early-out: above the top
 
     const dx = c.x - this.x;
