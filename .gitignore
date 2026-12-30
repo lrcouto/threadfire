@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local-only: personal tool config (vault path, agent instructions)
+CLAUDE.md
+.obsidian-vault
