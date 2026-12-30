@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Dragon } from '../src/entities/Dragon';
 import { FlightModel } from '../src/flight/FlightModel';
 import { neutralActions } from '../src/input/actions';
-import { BoxCollider, HeightFieldCollider, PillarCollider, type Collider } from '../src/world/colliders';
+import { BoxCollider, HeightFieldCollider, PillarCollider, RockCollider, type Collider } from '../src/world/colliders';
 import type { HeightField } from '../src/world/course';
 import { DT } from './helpers';
 
@@ -116,5 +116,33 @@ describe('HeightFieldCollider', () => {
     const depth = ground.resolveSphere(new THREE.Vector3(20, -3, 40), 1, n);
     expect(depth).toBeCloseTo(4, 5);
     expect(n.y).toBe(1);
+  });
+});
+
+describe('RockCollider', () => {
+  // A hoodoo-like rock: radius 6 at the base, a 3-wide waist at mid height, a 7-wide cap at the top (height 40).
+  const rock = new RockCollider(0, 0, 0, 40, [6, 5, 3, 6, 7]);
+  const n = new THREE.Vector3();
+
+  it('follows the profile: misses the waist, hits the cap at the same distance', () => {
+    expect(rock.resolveSphere(new THREE.Vector3(5, 20, 0), 0.5, n)).toBeLessThanOrEqual(0); // waist radius 3
+    expect(rock.resolveSphere(new THREE.Vector3(6.8, 39, 0), 0.5, n)).toBeGreaterThan(0); // cap radius ~7
+    expect(n.x).toBeCloseTo(1, 5);
+  });
+
+  it('is hit from below the cap overhang', () => {
+    // Just under the cap's edge (cap widens from 6 at y=30 to 7 at y=40): the sphere's top reaches it.
+    expect(rock.resolveSphere(new THREE.Vector3(6.6, 34, 0), 0.5, n)).toBeGreaterThan(0);
+  });
+
+  it('pushes a sphere on top straight up', () => {
+    expect(rock.resolveSphere(new THREE.Vector3(1, 40.3, 0), 0.5, n)).toBeCloseTo(0.2, 5);
+    expect(n.y).toBeCloseTo(1, 5);
+  });
+
+  it('ignores spheres clear of it, above it and below its base', () => {
+    expect(rock.resolveSphere(new THREE.Vector3(10, 20, 0), 0.5, n)).toBeLessThanOrEqual(0);
+    expect(rock.resolveSphere(new THREE.Vector3(0, 41, 0), 0.5, n)).toBeLessThanOrEqual(0);
+    expect(rock.resolveSphere(new THREE.Vector3(0, -1, 0), 0.5, n)).toBeLessThanOrEqual(0);
   });
 });

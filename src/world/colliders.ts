@@ -167,3 +167,70 @@ export class HeightFieldCollider implements Collider {
     out.set(f.originX + i * f.cellSize, f.heights[j * (f.cellsX + 1) + i], f.originZ + j * f.cellSize);
   }
 }
+
+/**
+ * Vertical rock with a height profile (radius at evenly spaced heights, base to top),
+ * standing on y = baseY. Treated as round at each height; the mesh's jagged facets
+ * stay within a few percent of it.
+ *
+ * Contact with the side uses the widest radius within the sphere's vertical reach,
+ * so bulges and cap-rock overhangs are hit where they are, from beside or below.
+ */
+export class RockCollider implements Collider {
+  private readonly x: number;
+  private readonly z: number;
+  private readonly baseY: number;
+  private readonly height: number;
+  /** Absolute radii, base to top. */
+  private readonly radii: number[];
+
+  constructor(x: number, z: number, baseY: number, height: number, radii: number[]) {
+    this.x = x;
+    this.z = z;
+    this.baseY = baseY;
+    this.height = height;
+    this.radii = radii;
+  }
+
+  /** Radius at height y above the base (clamped to the rock). */
+  radiusAt(y: number): number {
+    const segments = this.radii.length - 1;
+    const f = THREE.MathUtils.clamp(y / this.height, 0, 1) * segments;
+    const k = Math.min(Math.floor(f), segments - 1);
+    return this.radii[k] + (this.radii[k + 1] - this.radii[k]) * (f - k);
+  }
+
+  resolveSphere(center: THREE.Vector3, r: number, outNormal: THREE.Vector3): number {
+    const y = center.y - this.baseY;
+    if (y > this.height + r || y < -r) return 0;
+    const dx = center.x - this.x, dz = center.z - this.z;
+    const d = Math.hypot(dx, dz);
+
+    // Above the flat top: closest point on the top disk.
+    if (y > this.height) {
+      const top = this.radii[this.radii.length - 1];
+      const scale = d > top ? top / d : 1;
+      outNormal.set(dx - dx * scale, y - this.height, dz - dz * scale);
+      const dist = outNormal.length();
+      if (dist >= r || dist === 0) return 0;
+      outNormal.divideScalar(dist);
+      return r - dist;
+    }
+
+    // Beside it: widest radius within the sphere's reach (exact at the center height, safe at bulges).
+    const steps = 4;
+    let reach = 0;
+    for (let s = 0; s <= steps; s++) reach = Math.max(reach, this.radiusAt(y - r + (2 * r * s) / steps));
+    const depth = reach + r - d;
+    if (depth <= 0) return 0;
+    if (d === 0) outNormal.set(1, 0, 0);
+    else outNormal.set(dx / d, 0, dz / d);
+    // Very deep inside (fast hit): leaving through the top may be shorter.
+    const topDepth = this.height - y + r;
+    if (d < this.radiusAt(y) && topDepth < depth) {
+      outNormal.set(0, 1, 0);
+      return topDepth;
+    }
+    return depth;
+  }
+}

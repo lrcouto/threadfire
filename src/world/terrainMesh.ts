@@ -41,10 +41,7 @@ export function createTerrainMesh(field: HeightField, seed: number, topHeight: n
     if (flatness > 0.9) {
       color.copy(height < topHeight ? FLOOR_SAND : CLIFF_TOP);
     } else {
-      // Layers tilt and wobble a little so they don't look ruled on.
-      const wobble = 4 * Math.sin(a.x * 0.011) + 3 * Math.sin(a.z * 0.017);
-      const layer = Math.floor((height + wobble) / STRATA_HEIGHT);
-      color.setHex(STRATA[((layer % STRATA.length) + STRATA.length) % STRATA.length]);
+      strataColor(height, a.x, a.z, color);
     }
     color.multiplyScalar(0.92 + random() * 0.16); // per-facet grit
     for (let v = 0; v < 3; v++) colors.set([color.r, color.g, color.b], t * 9 + v * 3);
@@ -67,4 +64,12 @@ export function createTerrainMesh(field: HeightField, seed: number, topHeight: n
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'terrain';
   return mesh;
+}
+
+/** Sandstone layer color at a height, shared by terrain and rocks so they read as the same stone. */
+export function strataColor(height: number, x: number, z: number, out: THREE.Color): THREE.Color {
+  // Layers tilt and wobble a little so they don't look ruled on.
+  const wobble = 4 * Math.sin(x * 0.011) + 3 * Math.sin(z * 0.017);
+  const layer = Math.floor((height + wobble) / STRATA_HEIGHT);
+  return out.setHex(STRATA[((layer % STRATA.length) + STRATA.length) % STRATA.length]);
 }

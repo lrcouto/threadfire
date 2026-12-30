@@ -32,8 +32,8 @@ export interface CourseParams {
   roughness: number;
   /** Height-field grid spacing. Larger = fewer, bigger facets (more low-poly). */
   cellSize: number;
-  /** The soft ceiling starts this far above the tallest obstacle. */
-  ceilingMargin: number;
+  /** Height where the soft ceiling starts. Some rocks (towers) reach past its hard stop. */
+  ceiling: number;
   obstacles: ObstacleParams;
 }
 
@@ -48,7 +48,7 @@ export const DEFAULT_COURSE_PARAMS: CourseParams = {
   hills: 8,
   roughness: 2,
   cellSize: 8,
-  ceilingMargin: 25,
+  ceiling: 210,
   obstacles: DEFAULT_OBSTACLE_PARAMS,
 };
 
@@ -64,7 +64,7 @@ export interface Course {
   /** Closed loop, points 4 units apart: the last connects back to the first. */
   route: RoutePoint[];
   obstacles: ObstacleLayout;
-  /** Height where the soft ceiling starts: a little above the tallest obstacle. */
+  /** Height where the soft ceiling starts. */
   ceiling: number;
   /** Where to start: on the route, above the ground, facing along it. */
   spawn: { x: number; y: number; z: number; dirX: number; dirZ: number };
@@ -122,9 +122,9 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
     }
   }
 
-  // 4. Obstacles along the route and scattered off it; the ceiling sits just above the tallest.
+  // 4. Obstacles along the route and scattered off it. Towers reach past the ceiling.
   const boundaryAt = (theta: number) => routeRadiusAt(theta) + p.boundaryMargin;
-  const obstacles = placeObstacles(route, field, seed, boundaryAt, p.obstacles);
+  const obstacles = placeObstacles(route, field, seed, boundaryAt, p.ceiling, p.obstacles);
 
   // 5. Spawn on the first route point, facing the next.
   const a = route[0], b = route[1];
@@ -135,7 +135,7 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
     field,
     route,
     obstacles,
-    ceiling: obstacles.tallest + p.ceilingMargin,
+    ceiling: p.ceiling,
     spawn: {
       x: a.x,
       y: sampleHeight(field, a.x, a.z) + SPAWN_HEIGHT,

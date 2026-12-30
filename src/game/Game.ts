@@ -77,7 +77,7 @@ export class Game {
     } else {
       const course = generateCourse(COURSE_SEED);
       this.scene.add(createTerrainMesh(course.field, course.seed, course.params.cliffHeight * 0.5));
-      const obstacles = createObstacles(course.obstacles, course.seed);
+      const obstacles = createObstacles(course.obstacles);
       this.scene.add(obstacles.root);
       this.colliders = [new HeightFieldCollider(course.field), ...obstacles.colliders];
       routeLine = createRouteLine(course);

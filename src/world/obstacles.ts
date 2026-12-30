@@ -4,19 +4,30 @@ import { mulberry32 } from './random';
 
 /**
  * Obstacle layout for a course, as plain data: what goes where, not how it looks.
- * Features (gates, gate runs, weave poles, pillar forests) are placed along the
- * route, each facing along it; single pillars and small clusters are scattered
- * over the open ground away from the route. Everything is built from two parts:
- * tapered pillars and oriented boxes.
+ * Features (gates, gate runs, weave poles, rock forests) are placed along the
+ * route, each facing along it; single rocks and small clusters are scattered over
+ * the open ground away from the route. Everything is built from two parts:
+ * eroded rock columns and oriented boxes (gate crossbars).
  */
 
-/** Vertical tapered rock column. Base sunk slightly into the ground. */
-export interface PillarPart {
+/** Eroded rock shapes. */
+export type RockShape = 'column' | 'hoodoo' | 'spire' | 'butte';
+
+/**
+ * Vertical rock with a height profile: `profile[k]` is the radius (as a multiple of
+ * `radius`) at height k / (profile.length - 1) of the way up. Base sunk slightly
+ * into the ground. The mesh adds jagged facets on top; the collider uses the profile.
+ */
+export interface RockPart {
+  shape: RockShape;
   x: number;
   z: number;
   baseY: number;
   radius: number;
   height: number;
+  profile: number[];
+  /** Seed for the mesh's facet jitter and twist (looks only, no effect on collision). */
+  seed: number;
 }
 
 /** Box with its center at (x, y, z), turned by `yaw` about the vertical axis. */
@@ -44,7 +55,7 @@ export interface Feature {
 }
 
 export interface ObstacleLayout {
-  pillars: PillarPart[];
+  rocks: RockPart[];
   boxes: BoxPart[];
   features: Feature[];
   /** Highest point of any obstacle. */
@@ -57,12 +68,16 @@ export interface ObstacleParams {
   spacingMax: number;
   /** Relative chance of each feature type along the route. */
   weights: Record<Exclude<FeatureKind, 'scatter'>, number>;
-  /** Attempts at scattered pillars/clusters off the route. */
+  /** Attempts at scattered rocks/clusters off the route. */
   scatterTries: number;
-  /** Scattered pillars keep at least this far from the route. */
+  /** Scattered rocks keep at least this far from the route. */
   routeClearance: number;
   /** No features within this distance along the route ahead of the spawn point (and a quarter of it behind). */
   spawnClearance: number;
+  /** Chance that a forest or scattered rock is a tower reaching past the ceiling. */
+  towerChance: number;
+  /** Chance that a scattered rock is a wide, squat butte. */
+  butteChance: number;
 }
 
 export const DEFAULT_OBSTACLE_PARAMS: ObstacleParams = {
@@ -72,11 +87,14 @@ export const DEFAULT_OBSTACLE_PARAMS: ObstacleParams = {
   scatterTries: 250,
   routeClearance: 40,
   spawnClearance: 150,
+  towerChance: 0.15,
+  butteChance: 0.15,
 };
 
 const ROUTE_SPACING = 4; // must match course.ts
 const FEATURE_GAP = 20; // free ground kept between features
-const SINK = 2; // how far pillars and posts go into the ground
+const SINK = 2; // how far rocks go into the ground
+const PROFILE_RINGS = 8; // profile has this many segments (one more value)
 
 export function placeObstacles(
   route: RoutePoint[],
@@ -84,12 +102,14 @@ export function placeObstacles(
   seed: number,
   /** Boundary cliffs' foot distance from the center, by direction. */
   boundaryAt: (theta: number) => number,
+  /** Soft ceiling height: towers are made to reach past its hard stop. */
+  ceiling: number,
   params: ObstacleParams = DEFAULT_OBSTACLE_PARAMS,
 ): ObstacleLayout {
   const p = params;
   const random = mulberry32(seed + 100);
   const between = (lo: number, hi: number) => lo + random() * (hi - lo);
-  const layout: ObstacleLayout = { pillars: [], boxes: [], features: [], tallest: 0 };
+  const layout: ObstacleLayout = { rocks: [], boxes: [], features: [], tallest: 0 };
   const n = route.length;
 
   const groundUnder = (x: number, z: number, radius: number) => {
@@ -100,15 +120,23 @@ export function placeObstacles(
     }
     return low - SINK;
   };
-  const addPillar = (x: number, z: number, radius: number, height: number) => {
-    const baseY = groundUnder(x, z, radius);
-    layout.pillars.push({ x, z, baseY, radius, height: height + SINK });
+  const addRock = (shape: RockShape, x: number, z: number, radius: number, height: number) => {
+    const profile = rockProfile(shape, random);
+    const widest = Math.max(...profile);
+    const baseY = groundUnder(x, z, radius * widest);
+    layout.rocks.push({ shape, x, z, baseY, radius, height: height + SINK, profile, seed: Math.floor(random() * 1e9) });
     layout.tallest = Math.max(layout.tallest, baseY + height + SINK);
+    return baseY + height + SINK; // top
   };
   const addBox = (b: BoxPart) => {
     layout.boxes.push(b);
     layout.tallest = Math.max(layout.tallest, b.y + b.sizeY / 2);
   };
+  /** A tall rock reaching past the ceiling's hard stop: fly around it, not over. */
+  const towerHeight = () => ceiling + between(40, 90);
+  /** Ordinary rock heights: mostly medium, a few tall, all below the ceiling. */
+  const rockHeight = (lo: number, hi: number) => lo + random() ** 2 * (hi - lo);
+
   // Route features go between `start` and `end`, keeping the stretch around the spawn point clear.
   const start = Math.ceil(p.spawnClearance / ROUTE_SPACING);
   const end = n - Math.ceil(p.spawnClearance / 4 / ROUTE_SPACING);
@@ -130,27 +158,28 @@ export function placeObstacles(
     return { x: c.x, z: c.z, fx, fz, sx: fz, sz: -fx };
   };
 
-  // A gate: two square posts across the route and a crossbar. Opening faces along the route.
+  // A gate: two rock posts across the route with a crossbar on top. Opening faces along the route.
   const addGate = (s: number, offset: number, width: number, height: number) => {
     const f = frame(s);
     const cx = f.x + f.sx * offset, cz = f.z + f.sz * offset;
-    const post = between(4, 7);
+    const postRadius = between(2.5, 4);
     const yaw = Math.atan2(f.sx, f.sz); // box local +Z along the side direction
-    const ground = groundUnder(cx, cz, width / 2 + post);
+    let top = -Infinity;
     for (const side of [-1, 1]) {
-      const d = side * (width / 2 + post / 2);
-      addBox({ x: cx + f.sx * d, y: ground + height / 2, z: cz + f.sz * d, yaw, sizeX: post, sizeY: height, sizeZ: post });
+      // Posts stand a little wider than half the opening, so their bulges don't narrow it.
+      const d = side * (width / 2 + postRadius * 1.2);
+      top = Math.max(top, addRock('column', cx + f.sx * d, cz + f.sz * d, postRadius, height));
     }
     const bar = between(4, 6);
-    addBox({ x: cx, y: ground + height + bar / 2, z: cz, yaw, sizeX: post, sizeY: bar, sizeZ: width + 2 * post });
-    return width / 2 + post;
+    const span = width + 2 * postRadius * 2.4;
+    addBox({ x: cx, y: top + bar / 2 - 1, z: cz, yaw, sizeX: postRadius * 1.6, sizeY: bar, sizeZ: span });
   };
 
   const features: Record<Exclude<FeatureKind, 'scatter'>, (s: number) => Feature | null> = {
     gate: (s) => {
       const f = frame(s);
       const width = between(25, 60), height = between(40, 150);
-      const radius = width / 2 + 10;
+      const radius = width / 2 + 12;
       if (!fits(f.x, f.z, radius)) return null;
       addGate(s, 0, width, height);
       return { kind: 'gate', x: f.x, z: f.z, radius, routeIndex: s };
@@ -162,7 +191,7 @@ export function placeObstacles(
       if (s + (count - 1) * step >= end) return null; // would run into the spawn stretch
       const width = between(25, 45), height = between(40, 110);
       const mid = frame(s + Math.floor(((count - 1) * step) / 2));
-      const radius = ((count - 1) * step * ROUTE_SPACING) / 2 + width / 2 + 12;
+      const radius = ((count - 1) * step * ROUTE_SPACING) / 2 + width / 2 + 14;
       if (!fits(mid.x, mid.z, radius)) return null;
       for (let g = 0; g < count; g++) addGate(s + g * step, between(-6, 6), width * between(0.9, 1.1), height * between(0.85, 1.15));
       return { kind: 'gateRun', x: mid.x, z: mid.z, radius, routeIndex: s };
@@ -180,15 +209,15 @@ export function placeObstacles(
       for (let k = 0; k < count; k++) {
         const f = frame(s + k * step);
         const side = (k % 2 === 0 ? 1 : -1) * swing;
-        addPillar(f.x + f.sx * side, f.z + f.sz * side, between(1.5, 2.5), height * between(0.85, 1.15));
+        addRock('spire', f.x + f.sx * side, f.z + f.sz * side, between(1.5, 2.5), height * between(0.85, 1.15));
       }
       return { kind: 'weave', x: mid.x, z: mid.z, radius, routeIndex: s };
     },
     forest: (s) => {
-      // A cluster of mixed pillars around the route, keeping a lane free along it.
+      // A cluster of mixed rocks around the route, keeping a lane free along it.
       const f = frame(s);
       const area = between(50, 90);
-      const radius = area + 15; // pillars near the edge reach up to 14 past `area`
+      const radius = area + 22; // the thickest rocks near the edge reach up to ~22 past `area`
       if (!fits(f.x, f.z, radius)) return null;
       const lane = between(12, 20);
       const placed: { x: number; z: number; r: number }[] = [];
@@ -196,11 +225,14 @@ export function placeObstacles(
       for (let tries = 0; tries < want * 20 && placed.length < want; tries++) {
         const a = random() * 2 * Math.PI, d = Math.sqrt(random()) * area;
         const x = f.x + Math.cos(a) * d, z = f.z + Math.sin(a) * d;
-        const r = 3 + random() ** 1.5 * 11;
-        if (distanceToRoute(x, z) < lane + r) continue;
-        if (placed.some((q) => Math.hypot(q.x - x, q.z - z) < q.r + r + 6)) continue;
-        placed.push({ x, z, r });
-        addPillar(x, z, r, 40 + random() ** 2 * 160);
+        const tower = random() < p.towerChance;
+        const r = tower ? between(6, 14) : 2.5 + random() ** 1.8 * 15; // mostly slim, a few very thick
+        const reach = r * 1.3; // widest a profile gets (hoodoo caps)
+        if (distanceToRoute(x, z) < lane + reach) continue;
+        if (placed.some((q) => Math.hypot(q.x - x, q.z - z) < q.r + reach + 6)) continue;
+        placed.push({ x, z, r: reach });
+        const shape: RockShape = tower ? (random() < 0.5 ? 'column' : 'hoodoo') : pickShape(random);
+        addRock(shape, x, z, r, tower ? towerHeight() : rockHeight(40, 190));
       }
       return { kind: 'forest', x: f.x, z: f.z, radius, routeIndex: s };
     },
@@ -223,23 +255,71 @@ export function placeObstacles(
     s += Math.round(between(p.spacingMin, p.spacingMax) / ROUTE_SPACING);
   }
 
-  // Scatter single pillars and small clusters over the open ground, off the route.
+  // Scatter single rocks, small clusters and the odd butte over the open ground, off the route.
   for (let t = 0; t < p.scatterTries; t++) {
     const theta = random() * 2 * Math.PI;
-    const d = Math.sqrt(random()) * (boundaryAt(theta) - 30);
+    const d = Math.sqrt(random()) * (boundaryAt(theta) - 40);
     const x = Math.cos(theta) * d, z = Math.sin(theta) * d;
-    const cluster = random() < 0.3 ? 2 + Math.floor(random() * 3) : 1;
-    const spread = cluster > 1 ? 25 : 0;
-    const radius = spread + 12;
+    const roll = random();
+    const butte = roll < p.butteChance;
+    const tower = !butte && roll < p.butteChance + p.towerChance;
+    const cluster = !butte && !tower && random() < 0.3 ? 2 + Math.floor(random() * 3) : 1;
+    const spread = cluster > 1 ? 30 : 0;
+    const r = butte ? between(15, 28) : tower ? between(7, 15) : between(3, 12);
+    const radius = spread + r * 1.3 + 4;
     if (Math.hypot(x - spawn.x, z - spawn.z) < p.spawnClearance / 2 + radius) continue;
     if (distanceToRoute(x, z) < p.routeClearance + radius) continue;
     if (!fits(x, z, radius)) continue;
     for (let k = 0; k < cluster; k++) {
       const a = (k / cluster) * 2 * Math.PI + random();
-      addPillar(x + Math.cos(a) * spread * (k ? 1 : 0), z + Math.sin(a) * spread * (k ? 1 : 0), between(3, 12), 30 + random() ** 2 * 150);
+      const off = k ? spread : 0;
+      const rk = k ? between(3, 9) : r;
+      if (butte) addRock('butte', x, z, r, between(35, 110));
+      else if (tower) addRock(random() < 0.5 ? 'column' : 'hoodoo', x, z, r, towerHeight());
+      else addRock(pickShape(random), x + Math.cos(a) * off, z + Math.sin(a) * off, rk, rockHeight(30, 180));
     }
     layout.features.push({ kind: 'scatter', x, z, radius, routeIndex: -1 });
   }
 
   return layout;
+}
+
+/** Everyday rock shapes, by chance. Buttes and towers are chosen deliberately. */
+function pickShape(random: () => number): RockShape {
+  const r = random();
+  return r < 0.45 ? 'column' : r < 0.75 ? 'hoodoo' : 'spire';
+}
+
+/**
+ * Radius multipliers from base (index 0) to top, for an eroded silhouette.
+ * Values stay within 0.1–1.3 so footprint and clearance estimates hold.
+ */
+export function rockProfile(shape: RockShape, random: () => number): number[] {
+  const between = (lo: number, hi: number) => lo + random() * (hi - lo);
+  const out: number[] = [];
+  const waistAt = between(0.55, 0.75), waist = between(0.45, 0.65), cap = between(0.9, 1.15);
+  for (let k = 0; k <= PROFILE_RINGS; k++) {
+    const t = k / PROFILE_RINGS;
+    let m: number;
+    switch (shape) {
+      case 'column': // gently tapering, with lumps
+        m = 1 - 0.3 * t + between(-0.12, 0.12);
+        break;
+      case 'spire': // tapers to a near point
+        m = Math.max(0.12, 1 - 0.85 * t ** 1.2 + between(-0.08, 0.08));
+        break;
+      case 'hoodoo': { // eroded waist under a wider cap rock
+        const toWaist = Math.min(t / waistAt, 1);
+        m = t < waistAt ? 1 - (1 - waist) * toWaist ** 1.5 : waist + (cap - waist) * Math.min((t - waistAt) / 0.12, 1);
+        if (k === PROFILE_RINGS) m *= 0.85; // rounded top edge
+        m += between(-0.05, 0.05);
+        break;
+      }
+      case 'butte': // near-vertical sides with stepped ledges, flat top
+        m = 1 - 0.12 * t - (k % 2) * 0.07 + between(-0.03, 0.03);
+        break;
+    }
+    out.push(Math.min(1.3, Math.max(0.1, m)));
+  }
+  return out;
 }
