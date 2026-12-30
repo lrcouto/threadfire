@@ -20,7 +20,8 @@ export class ActionsHud {
       `roll     ${n(a.roll)}\n` +
       `yaw      ${n(a.yaw)}\n` +
       `throttle ${n(a.throttle)}\n` +
-      `fire     ${a.fire ? 'YES' : ' no'}`;
+      `fire     ${a.fire ? 'YES' : ' no'}\n` +
+      `ram      ${a.ram ? 'YES' : ' no'}`;
     for (const [label, value] of Object.entries(extra)) {
       text += `\n${label.padEnd(8)} ${value}`;
     }

@@ -22,7 +22,7 @@ export const DEFAULT_BINDINGS: KeyBindings = {
     // Thumb rests on Space (brake), pinky on Shift (boost). Not Ctrl: Ctrl+W closes the tab.
     throttle: { negative: ['Space'], positive: ['ShiftLeft'] },
   },
-  fire: [], // left mouse button, once mouse aim exists
+  fire: [], // fire and ram are on the mouse buttons (MouseInput)
 };
 
 /**

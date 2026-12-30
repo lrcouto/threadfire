@@ -81,6 +81,9 @@ export class FlightModel {
   /** Seconds since the last bump (for HUD/effects). */
   sinceBump = Infinity;
 
+  private dashLeft = 0;
+  private dashTargetSpeed = 0;
+
   private brakeHeldFor = 0;
 
   // Scratch objects, reused every frame to avoid allocating garbage in the loop.
@@ -147,7 +150,13 @@ export class FlightModel {
       : a.throttle >= 0
         ? THREE.MathUtils.lerp(p.cruiseSpeed, p.boostSpeed, a.throttle)
         : THREE.MathUtils.lerp(p.cruiseSpeed, p.brakeSpeed, -a.throttle);
-    this.speed += (targetSpeed - this.speed) * smoothing(p.speedResponse, dt);
+    if (this.dashLeft > 0) {
+      // Dashing: hold the burst speed instead of easing toward the throttle target.
+      this.dashLeft -= dt;
+      this.speed = Math.max(this.speed, this.dashTargetSpeed);
+    } else {
+      this.speed += (targetSpeed - this.speed) * smoothing(p.speedResponse, dt);
+    }
     this.speed -= this.forward.y * p.gravityEffect * dt;
     // No stalling (rule of cool): a minimum speed, except when hovering on purpose.
     this.speed = Math.max(this.speed, this.hovering ? 0 : p.brakeSpeed * 0.5);
@@ -177,6 +186,7 @@ export class FlightModel {
 
     this.speed *= 1 - p.bumpSpeedLoss * into;
     this.sinceBump = 0;
+    this.dashLeft = 0; // hitting something ends a dash, or the hold would undo the speed loss
 
     // Turn the nose away from the surface: remove the part of `forward` that goes into
     // the obstacle, plus a little extra (bounce). Head-on, this bounces the dragon back.
@@ -185,6 +195,25 @@ export class FlightModel {
     deflected.normalize();
     obj.quaternion.premultiply(this.turn.setFromUnitVectors(this.forward, deflected));
     this.velocity.copy(deflected).multiplyScalar(this.speed);
+  }
+
+  /**
+   * Burst of speed along the nose (ram dash): `extraSpeed` on top of the current speed,
+   * held for `duration` seconds, then easing back via speedResponse.
+   */
+  dash(obj: THREE.Object3D, extraSpeed: number, duration: number): void {
+    this.readAxes(obj);
+    this.brakeHeldFor = 0; // a dash breaks out of a hover
+    this.hovering = false;
+    this.speed += extraSpeed;
+    this.dashTargetSpeed = this.speed;
+    this.dashLeft = duration;
+    this.velocity.copy(this.forward).multiplyScalar(this.speed);
+  }
+
+  /** True while a dash is holding its burst speed. */
+  get dashing(): boolean {
+    return this.dashLeft > 0;
   }
 
   /** Point the velocity along the object's nose at cruise speed (e.g. at spawn). */

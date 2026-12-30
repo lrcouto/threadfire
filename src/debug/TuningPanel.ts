@@ -1,6 +1,9 @@
 import GUI from 'lil-gui';
 import * as THREE from 'three';
 import type { AimCamera } from '../camera/AimCamera';
+import type { BoltLauncher } from '../combat/BoltLauncher';
+import type { RamDash } from '../combat/RamDash';
+import type { DashEffects } from '../effects/DashEffects';
 import type { HeadAim } from '../entities/HeadAim';
 import type { FlightModel } from '../flight/FlightModel';
 import type { KeyboardInput } from '../input/KeyboardInput';
@@ -10,6 +13,9 @@ export interface Tunables {
   head: HeadAim;
   camera: AimCamera;
   keyboard: KeyboardInput;
+  ram: RamDash;
+  bolts: BoltLauncher;
+  dashEffects: DashEffects;
 }
 
 /** Key that shows/hides the panel: the one left of 1 (`). */
@@ -64,6 +70,20 @@ export class TuningPanel {
     controls.add(t.camera, 'sensitivity', 0.0005, 0.01, 0.0001).name('mouse sensitivity');
     controls.add(t.camera, 'distance', t.camera.minDistance, t.camera.maxDistance, 0.5).name('camera distance').listen();
     controls.add(t.camera, 'height', 0, 10, 0.1).name('camera height');
+
+    const combat = this.gui.addFolder('Combat');
+    combat.add(t.ram, 'cooldown', 0, 10, 0.1).name('ram cooldown (s)');
+    combat.add(t.ram, 'dashSpeed', 0, 200, 5).name('dash extra speed');
+    combat.add(t.ram, 'dashDuration', 0, 2, 0.05).name('dash hold (s)');
+    combat.add(t.bolts, 'maxCharges', 1, 10, 1).name('bolts per magazine');
+    combat.add(t.bolts, 'rechargeDelay', 0, 10, 0.1).name('bolt recharge (s)');
+    combat.add(t.bolts, 'fireInterval', 0.05, 1, 0.01).name('bolt interval (s)');
+    combat.add(t.bolts, 'muzzleSpeed', 50, 600, 10).name('bolt speed');
+    combat.add(t.bolts, 'lifetime', 0.2, 5, 0.1).name('bolt lifetime (s)');
+    combat.add(t.dashEffects, 'fovChange', -30, 30, 1).name('dash FOV change °');
+    combat.add(t.dashEffects, 'vignetteStrength', 0, 1, 0.05).name('dash tunnel vision');
+    combat.add(t.dashEffects, 'attack', 1, 60, 1).name('dash effects in (1/s)');
+    combat.add(t.dashEffects, 'release', 0.5, 20, 0.5).name('dash effects out (1/s)');
 
     const actions = {
       copyFlightParams: () => this.copyFlightParams(t.flight),

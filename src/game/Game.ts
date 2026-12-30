@@ -1,11 +1,16 @@
 import * as THREE from 'three';
 import { AimCamera } from '../camera/AimCamera';
+import { BoltLauncher } from '../combat/BoltLauncher';
+import { RamDash } from '../combat/RamDash';
+import { DashEffects } from '../effects/DashEffects';
 import { ActionsHud } from '../debug/ActionsHud';
 import { TuningPanel } from '../debug/TuningPanel';
 import { Dragon } from '../entities/Dragon';
 import { HeadAim } from '../entities/HeadAim';
 import { FlightModel } from '../flight/FlightModel';
+import { CombinedInput } from '../input/CombinedInput';
 import { KeyboardInput } from '../input/KeyboardInput';
+import { MouseInput } from '../input/MouseInput';
 import type { Collider } from '../world/colliders';
 import { createTestArena } from '../world/testArena';
 
@@ -31,7 +36,11 @@ export class Game {
   private readonly colliders: Collider[];
   private readonly contactNormal = new THREE.Vector3();
   private readonly sphereCenter = new THREE.Vector3();
-  private readonly input = new KeyboardInput();
+  private readonly keyboard = new KeyboardInput();
+  private readonly input: CombinedInput; // keyboard + mouse buttons
+  private readonly ram = new RamDash();
+  private readonly bolts: BoltLauncher;
+  private readonly dashEffects: DashEffects;
   private readonly hud: ActionsHud;
 
   constructor(container: HTMLElement) {
@@ -55,13 +64,24 @@ export class Game {
     this.dragon.root.position.set(0, 20, 0);
     this.dragon.root.add(new THREE.AxesHelper(1.5)); // child, so it shows the dragon's local axes
     this.dragon.head.add(breathLine()); // debug: where the head points
+    this.bolts = new BoltLauncher(this.scene);
     this.scene.add(this.dragon.root);
     this.flight.launch(this.dragon.root);
 
     this.aimCamera = new AimCamera(this.camera, this.renderer.domElement);
+    this.input = new CombinedInput([this.keyboard, new MouseInput(this.renderer.domElement)]);
 
+    this.dashEffects = new DashEffects(this.camera, container);
     this.hud = new ActionsHud(container);
-    new TuningPanel({ flight: this.flight, head: this.headAim, camera: this.aimCamera, keyboard: this.input });
+    new TuningPanel({
+      flight: this.flight,
+      head: this.headAim,
+      camera: this.aimCamera,
+      keyboard: this.keyboard,
+      ram: this.ram,
+      bolts: this.bolts,
+      dashEffects: this.dashEffects,
+    });
     this.crosshair = document.createElement('div');
     this.crosshair.className = 'crosshair';
     container.appendChild(this.crosshair);
@@ -87,15 +107,21 @@ export class Game {
     const a = this.input.actions;
 
     const d = this.dragon.root;
+    if (this.ram.update(dt, a.ram)) {
+      this.flight.dash(d, this.ram.dashSpeed, this.ram.dashDuration);
+    }
     this.flight.update(dt, a, d);
     this.collide();
     this.aimCamera.update(d.position); // after the dragon moved, so the camera doesn't lag a frame
+    this.dashEffects.update(dt, this.flight.dashing);
 
     // The head aims at a point far along the camera's line of sight, so the breath line
     // and the crosshair converge there.
     this.aimPoint.copy(this.camera.position).addScaledVector(this.aimCamera.aimDirection, AIM_RANGE);
     this.headAim.update(dt, this.aimPoint, this.dragon);
     this.crosshair.classList.toggle('out-of-reach', !this.headAim.inReach);
+    // After the head is aimed, so bolts leave along this frame's aim.
+    this.bolts.update(dt, a.fire, this.dragon.head, this.flight.velocity, this.colliders);
 
     this.hud.show(a, {
       speed:
@@ -105,6 +131,10 @@ export class Game {
       altitude: d.position.y.toFixed(1),
       bank: `${deg(this.flight.bank)}°`,
       head: `${deg(this.headAim.yaw)}° / ${deg(this.headAim.pitch)}°`,
+      bolts:
+        '●'.repeat(this.bolts.charges) + '○'.repeat(this.bolts.maxCharges - this.bolts.charges) +
+        (this.bolts.rechargeLeft > 0 ? `  ${this.bolts.rechargeLeft.toFixed(1)}s` : ''),
+      dash: this.ram.cooldownLeft > 0 ? `${this.ram.cooldownLeft.toFixed(1)}s` : 'ready',
       mouse: this.aimCamera.locked ? 'captured (Esc releases)' : 'click to capture',
     });
   }

@@ -39,3 +39,18 @@ canvas {
 .crosshair.out-of-reach {
   background: rgb(255 70 70 / 0.9);
 }
+
+/* Ram dash tunnel vision: dark edges whose clear center shrinks as --close goes 0 → 1.
+   Opacity and --close are set every frame by DashEffects. */
+.dash-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  --close: 0;
+  background: radial-gradient(
+    ellipse at center,
+    transparent calc(70% - 35% * var(--close)),
+    rgb(0 0 0 / 0.9) 100%
+  );
+}

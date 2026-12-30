@@ -11,11 +11,14 @@ export interface FlightActions {
   yaw: number;
   /** -1..1: -1 = full brake, 0 = cruise, +1 = full boost. */
   throttle: number;
+  /** Breath weapon. */
   fire: boolean;
+  /** Horn ram. */
+  ram: boolean;
 }
 
 export function neutralActions(): FlightActions {
-  return { pitch: 0, roll: 0, yaw: 0, throttle: 0, fire: false };
+  return { pitch: 0, roll: 0, yaw: 0, throttle: 0, fire: false, ram: false };
 }
 
 /** Anything that turns a device into FlightActions. Call update(dt) once per frame. */
