@@ -1,6 +1,6 @@
-# Builds every pull request into main (type check + production build), without
-# deploying, so a broken build shows up as a failed check before merging.
-name: Check
+# Runs the test suite (Vitest) on every pull request into main, as its own
+# check, so a test failure is easy to tell apart from a build failure.
+name: Test
 
 on:
   pull_request:
@@ -11,11 +11,11 @@ permissions:
 
 # A newer push to the same PR cancels the older run.
 concurrency:
-  group: check-${{ github.ref }}
+  group: test-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,4 +24,4 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run build # tsc, then vite build
+      - run: npm test

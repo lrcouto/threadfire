@@ -114,7 +114,7 @@ export class Dragon {
         materials.add(obj.material as THREE.Material); // shared, so dispose each once
       }
     });
-    materials.forEach((m) => m.dispose());
+    for (const m of materials) m.dispose();
   }
 }
 

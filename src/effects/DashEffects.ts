@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import type * as THREE from 'three';
 
 /**
  * Screen effects for the ram dash: the field of view changes and dark edges close

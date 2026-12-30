@@ -47,7 +47,7 @@ export const DEFAULT_FLIGHT_PARAMS: FlightParams = {
   maxYawRate: 3.5,
   rateResponse: 11,
   bankTurnRate: 1.85,
-  autoLevel: 1,
+  autoLevel: 1.5,
   autoLevelDelay: 0.5,
 
   cruiseSpeed: 60,
