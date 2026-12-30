@@ -9,6 +9,7 @@ import { Dragon } from '../entities/Dragon';
 import { HeadAim } from '../entities/HeadAim';
 import { FlightModel } from '../flight/FlightModel';
 import { CombinedInput } from '../input/CombinedInput';
+import { GamepadInput } from '../input/GamepadInput';
 import { KeyboardInput } from '../input/KeyboardInput';
 import { MouseInput } from '../input/MouseInput';
 import type { Collider } from '../world/colliders';
@@ -37,7 +38,8 @@ export class Game {
   private readonly contactNormal = new THREE.Vector3();
   private readonly sphereCenter = new THREE.Vector3();
   private readonly keyboard = new KeyboardInput();
-  private readonly input: CombinedInput; // keyboard + mouse buttons
+  private readonly gamepad = new GamepadInput();
+  private readonly input: CombinedInput; // keyboard + mouse buttons + gamepad
   private readonly ram = new RamDash();
   private readonly bolts: BoltLauncher;
   private readonly dashEffects: DashEffects;
@@ -69,7 +71,7 @@ export class Game {
     this.flight.launch(this.dragon.root);
 
     this.aimCamera = new AimCamera(this.camera, this.renderer.domElement);
-    this.input = new CombinedInput([this.keyboard, new MouseInput(this.renderer.domElement)]);
+    this.input = new CombinedInput([this.keyboard, new MouseInput(this.renderer.domElement), this.gamepad]);
 
     this.dashEffects = new DashEffects(this.camera, container);
     this.hud = new ActionsHud(container);
@@ -81,6 +83,7 @@ export class Game {
       ram: this.ram,
       bolts: this.bolts,
       dashEffects: this.dashEffects,
+      gamepad: this.gamepad,
     });
     this.crosshair = document.createElement('div');
     this.crosshair.className = 'crosshair';
@@ -105,6 +108,7 @@ export class Game {
   private update(dt: number): void {
     this.input.update(dt);
     const a = this.input.actions;
+    this.aimCamera.addStickLook(this.gamepad.look.x, this.gamepad.look.y, dt);
 
     const d = this.dragon.root;
     if (this.ram.update(dt, a.ram)) {
@@ -136,6 +140,7 @@ export class Game {
         (this.bolts.rechargeLeft > 0 ? `  ${this.bolts.rechargeLeft.toFixed(1)}s` : ''),
       dash: this.ram.cooldownLeft > 0 ? `${this.ram.cooldownLeft.toFixed(1)}s` : 'ready',
       mouse: this.aimCamera.locked ? 'captured (Esc releases)' : 'click to capture',
+      pad: this.gamepad.connected ? this.gamepad.connected.slice(0, 28) : 'press a button to connect',
     });
   }
 

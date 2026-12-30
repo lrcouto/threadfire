@@ -4,6 +4,7 @@ import type { AimCamera } from '../camera/AimCamera';
 import type { BoltLauncher } from '../combat/BoltLauncher';
 import type { RamDash } from '../combat/RamDash';
 import type { DashEffects } from '../effects/DashEffects';
+import type { GamepadInput } from '../input/GamepadInput';
 import type { HeadAim } from '../entities/HeadAim';
 import type { FlightModel } from '../flight/FlightModel';
 import type { KeyboardInput } from '../input/KeyboardInput';
@@ -16,6 +17,7 @@ export interface Tunables {
   ram: RamDash;
   bolts: BoltLauncher;
   dashEffects: DashEffects;
+  gamepad: GamepadInput;
 }
 
 /** Key that shows/hides the panel: the one left of 1 (`). */
@@ -70,6 +72,13 @@ export class TuningPanel {
     controls.add(t.camera, 'sensitivity', 0.0005, 0.01, 0.0001).name('mouse sensitivity');
     controls.add(t.camera, 'distance', t.camera.minDistance, t.camera.maxDistance, 0.5).name('camera distance').listen();
     controls.add(t.camera, 'height', 0, 10, 0.1).name('camera height');
+
+    const pad = this.gui.addFolder('Gamepad');
+    pad.add(t.gamepad, 'deadzone', 0, 0.5, 0.01).name('stick deadzone');
+    pad.add(t.gamepad, 'curve', 1, 3, 0.05).name('stick curve');
+    pad.add(t.gamepad, 'rollRamp', 1, 30, 0.5).name('roll button ramp');
+    pad.add(t.camera, 'stickYawSpeed', 0.5, 8, 0.1).name('look speed ↔ (rad/s)');
+    pad.add(t.camera, 'stickPitchSpeed', 0.5, 8, 0.1).name('look speed ↕ (rad/s)');
 
     const combat = this.gui.addFolder('Combat');
     combat.add(t.ram, 'cooldown', 0, 10, 0.1).name('ram cooldown (s)');

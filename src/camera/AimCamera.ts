@@ -22,6 +22,9 @@ export class AimCamera {
   minDistance = 6;
   maxDistance = 40;
   maxPitch = 1.4;
+  /** Gamepad look speed at full stick, radians per second. */
+  stickYawSpeed = 3;
+  stickPitchSpeed = 2;
 
   /** Unit vector the camera looks along. Updated in update(). */
   readonly aimDirection = new THREE.Vector3(0, 0, -1);
@@ -41,6 +44,12 @@ export class AimCamera {
   /** True while the mouse is captured. */
   get locked(): boolean {
     return document.pointerLockElement === this.element;
+  }
+
+  /** Turn the view from a stick: x + = right, y + = up, each -1..1. Call before update(). */
+  addStickLook(x: number, y: number, dt: number): void {
+    this.yaw -= x * this.stickYawSpeed * dt;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + y * this.stickPitchSpeed * dt, -this.maxPitch, this.maxPitch);
   }
 
   /** Place the camera relative to the target's position. Call once per frame, after the target moved. */
