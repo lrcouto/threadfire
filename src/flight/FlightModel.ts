@@ -17,6 +17,8 @@ export interface FlightParams {
   bankTurnRate: number;
   /** How strongly the dragon rolls back to wings-level with no pitch/roll input. 0 = off. */
   autoLevel: number;
+  /** Seconds of hands-off pitch and roll before auto-level engages (tester request). */
+  autoLevelDelay: number;
 
   cruiseSpeed: number;
   boostSpeed: number;
@@ -46,6 +48,7 @@ export const DEFAULT_FLIGHT_PARAMS: FlightParams = {
   rateResponse: 11,
   bankTurnRate: 1.85,
   autoLevel: 1,
+  autoLevelDelay: 0.5,
 
   cruiseSpeed: 60,
   boostSpeed: 115,
@@ -85,6 +88,7 @@ export class FlightModel {
   private dashTargetSpeed = 0;
 
   private brakeHeldFor = 0;
+  private handsOffFor = 0;
 
   // Scratch objects, reused every frame to avoid allocating garbage in the loop.
   private readonly forward = new THREE.Vector3();
@@ -116,8 +120,11 @@ export class FlightModel {
     // 1. Target turn rates from input. Rotation signs: +X = nose up, -Y = yaw right, -Z = roll right.
     this.targetRates.set(a.pitch * p.maxPitchRate, -a.yaw * p.maxYawRate, -a.roll * p.maxRollRate);
 
-    // 4. Auto-level: only with hands off pitch and roll, so it never fights a turn or a loop.
-    if (Math.abs(a.roll) < 0.05 && Math.abs(a.pitch) < 0.05) {
+    // 4. Auto-level: only with hands off pitch and roll, so it never fights a turn or a loop,
+    // and only after a short delay, so letting go briefly doesn't snap the wings level.
+    const handsOff = Math.abs(a.roll) < 0.05 && Math.abs(a.pitch) < 0.05;
+    this.handsOffFor = handsOff ? this.handsOffFor + dt : 0;
+    if (handsOff && this.handsOffFor >= p.autoLevelDelay) {
       const correction = this.bank * p.autoLevel * horizontal; // banked right → roll left
       this.targetRates.z = THREE.MathUtils.clamp(this.targetRates.z + correction, -p.maxRollRate, p.maxRollRate);
       // While hovering, also bring the nose back to horizontal.

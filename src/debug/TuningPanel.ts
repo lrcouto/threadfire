@@ -40,7 +40,8 @@ export class TuningPanel {
     turning.add(p, 'maxYawRate', 0, 4, 0.05).name('yaw rate');
     turning.add(p, 'rateResponse', 0.5, 30, 0.5).name('rate response');
     turning.add(p, 'bankTurnRate', 0, 4, 0.05).name('bank → turn');
-    turning.add(p, 'autoLevel', 0, 6, 0.1).name('auto-level');
+    turning.add(p, 'autoLevel', 0, 6, 0.1).name('auto-level (0 = off)');
+    turning.add(p, 'autoLevelDelay', 0, 2, 0.05).name('auto-level delay (s)');
 
     const speed = this.gui.addFolder('Speed (units/s)');
     speed.add(p, 'cruiseSpeed', 5, 80, 1).name('cruise');
