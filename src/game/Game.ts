@@ -13,7 +13,13 @@ import { GamepadInput } from '../input/GamepadInput';
 import { KeyboardInput } from '../input/KeyboardInput';
 import { MouseInput } from '../input/MouseInput';
 import type { Collider } from '../world/colliders';
+import { HeightFieldCollider } from '../world/colliders';
+import { generateCourse } from '../world/course';
+import { createTerrainMesh } from '../world/terrainMesh';
 import { createTestArena } from '../world/testArena';
+
+/** Fixed for now; seeds in the URL and a "new course" button come later in M2. */
+const COURSE_SEED = 1;
 
 /** Distance along the line of sight where the head's aim and the crosshair meet. */
 const AIM_RANGE = 150;
@@ -58,12 +64,26 @@ export class Game {
     // Fog fades distant things into the sky color: depth cue, and very PS1/N64.
     this.scene.fog = new THREE.Fog(sky, 300, 1500);
     this.addLights();
-    const arena = createTestArena();
-    this.scene.add(arena.root);
-    this.colliders = arena.colliders;
-    this.addDebugHelpers();
+    // World: the procedural course, or the M1 pillar arena with ?arena=test.
+    let spawnYaw = 0;
+    if (new URLSearchParams(window.location.search).get('arena') === 'test') {
+      const arena = createTestArena();
+      this.scene.add(arena.root);
+      this.colliders = arena.colliders;
+      this.addDebugHelpers();
+      this.dragon.root.position.set(0, 20, 0);
+    } else {
+      const course = generateCourse(COURSE_SEED);
+      this.scene.add(createTerrainMesh(course.field, course.seed, course.params.cliffHeight * 0.5));
+      this.colliders = [new HeightFieldCollider(course.field)];
+      this.flight.params.minAltitude = -Infinity; // the terrain collides now
+      this.flight.params.ceiling = course.ceiling;
+      const { spawn } = course;
+      this.dragon.root.position.set(spawn.x, spawn.y, spawn.z);
+      spawnYaw = Math.atan2(-spawn.dirX, -spawn.dirZ); // forward is -Z
+      this.dragon.root.rotation.y = spawnYaw;
+    }
 
-    this.dragon.root.position.set(0, 20, 0);
     this.dragon.root.add(new THREE.AxesHelper(1.5)); // child, so it shows the dragon's local axes
     this.dragon.head.add(breathLine()); // debug: where the head points
     this.bolts = new BoltLauncher(this.scene);
@@ -71,6 +91,7 @@ export class Game {
     this.flight.launch(this.dragon.root);
 
     this.aimCamera = new AimCamera(this.camera, this.renderer.domElement);
+    this.aimCamera.yaw = spawnYaw; // start looking where the dragon faces
     this.input = new CombinedInput([this.keyboard, new MouseInput(this.renderer.domElement), this.gamepad]);
 
     this.dashEffects = new DashEffects(this.camera, container);

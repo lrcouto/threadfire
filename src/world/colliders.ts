@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { type HeightField, sampleHeight } from './course';
 
 /**
  * Static obstacle shapes, tested against a sphere (the dragon).
@@ -97,5 +98,67 @@ export class BoxCollider implements Collider {
     outNormal.set(0, 0, 0).setComponent(axis, Math.sign(p.getComponent(axis)) || 1);
     outNormal.transformDirection(this.matrix);
     return gaps[axis] + r;
+  }
+}
+
+/**
+ * Terrain from a height field: the sphere is tested against the actual triangles
+ * of the cells under it (same diagonal split as the mesh and `sampleHeight`), so
+ * steep walls push sideways, not just up. A sphere whose center has sunk below
+ * the surface is pushed straight back up through it.
+ */
+export class HeightFieldCollider implements Collider {
+  private readonly field: HeightField;
+  private readonly a = new THREE.Vector3();
+  private readonly b = new THREE.Vector3();
+  private readonly c = new THREE.Vector3();
+  private readonly closest = new THREE.Vector3();
+  private readonly best = new THREE.Vector3();
+  private readonly triangle = new THREE.Triangle();
+
+  constructor(field: HeightField) {
+    this.field = field;
+  }
+
+  resolveSphere(center: THREE.Vector3, r: number, outNormal: THREE.Vector3): number {
+    const f = this.field;
+    const surface = sampleHeight(f, center.x, center.z);
+
+    // Center below the surface (fast fall, or tunnelled into a slope): back out upward.
+    if (center.y < surface) {
+      outNormal.set(0, 1, 0);
+      return surface - center.y + r;
+    }
+
+    // Otherwise: nearest point on any triangle of the cells the sphere overlaps.
+    const i0 = Math.max(0, Math.floor((center.x - r - f.originX) / f.cellSize));
+    const i1 = Math.min(f.cellsX - 1, Math.floor((center.x + r - f.originX) / f.cellSize));
+    const j0 = Math.max(0, Math.floor((center.z - r - f.originZ) / f.cellSize));
+    const j1 = Math.min(f.cellsZ - 1, Math.floor((center.z + r - f.originZ) / f.cellSize));
+    let bestDistSq = r * r;
+    let found = false;
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        for (let half = 0; half < 2; half++) {
+          // Same split as the mesh: (i,j)(i,j+1)(i+1,j+1) and (i,j)(i+1,j+1)(i+1,j).
+          this.vertex(this.a, i, j);
+          if (half === 0) { this.vertex(this.b, i, j + 1); this.vertex(this.c, i + 1, j + 1); }
+          else { this.vertex(this.b, i + 1, j + 1); this.vertex(this.c, i + 1, j); }
+          this.triangle.set(this.a, this.b, this.c).closestPointToPoint(center, this.closest);
+          const dSq = this.closest.distanceToSquared(center);
+          if (dSq < bestDistSq) { bestDistSq = dSq; this.best.copy(this.closest); found = true; }
+        }
+      }
+    }
+    if (!found) return 0;
+    const dist = Math.sqrt(bestDistSq);
+    if (dist < 1e-6) { outNormal.set(0, 1, 0); return r; }
+    outNormal.subVectors(center, this.best).divideScalar(dist);
+    return r - dist;
+  }
+
+  private vertex(out: THREE.Vector3, i: number, j: number): void {
+    const f = this.field;
+    out.set(f.originX + i * f.cellSize, f.heights[j * (f.cellsX + 1) + i], f.originZ + j * f.cellSize);
   }
 }

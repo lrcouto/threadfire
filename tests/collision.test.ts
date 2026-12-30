@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { Dragon } from '../src/entities/Dragon';
 import { FlightModel } from '../src/flight/FlightModel';
 import { neutralActions } from '../src/input/actions';
-import { BoxCollider, PillarCollider, type Collider } from '../src/world/colliders';
+import { BoxCollider, HeightFieldCollider, PillarCollider, type Collider } from '../src/world/colliders';
+import type { HeightField } from '../src/world/course';
 import { DT } from './helpers';
 
 describe('colliders', () => {
@@ -78,5 +79,42 @@ describe('dragon vs pillar', () => {
 
   it('passing beside it touches nothing', () => {
     expect(flyInto(pillar, new THREE.Vector3(10, 30, 0)).bumps).toBe(0);
+  });
+});
+
+/** A 10×10-cell field: flat at 0 for x < 40, a 45° slope rising +x from x = 40 to 80. */
+function rampField(): HeightField {
+  const cells = 10, size = 8;
+  const heights = new Float32Array((cells + 1) * (cells + 1));
+  for (let j = 0; j <= cells; j++) for (let i = 0; i <= cells; i++) heights[j * (cells + 1) + i] = Math.max(0, i * size - 40);
+  return { originX: 0, originZ: 0, cellSize: size, cellsX: cells, cellsZ: cells, heights };
+}
+
+describe('HeightFieldCollider', () => {
+  const ground = new HeightFieldCollider(rampField());
+  const n = new THREE.Vector3();
+
+  it('ignores a sphere clear of the ground', () => {
+    expect(ground.resolveSphere(new THREE.Vector3(20, 2, 40), 1, n)).toBeLessThanOrEqual(0);
+  });
+
+  it('pushes a sphere touching flat ground straight up', () => {
+    const depth = ground.resolveSphere(new THREE.Vector3(20, 0.6, 40), 1, n);
+    expect(depth).toBeCloseTo(0.4, 5);
+    expect(n.y).toBeCloseTo(1, 5);
+  });
+
+  it('pushes a sphere against a slope out along the slope normal, partly sideways', () => {
+    // On the 45° slope at x = 60 the surface is y = 20; a sphere just off it, toward -x.
+    const depth = ground.resolveSphere(new THREE.Vector3(59.5, 20.5, 40), 1, n);
+    expect(depth).toBeGreaterThan(0);
+    expect(n.x).toBeCloseTo(-Math.SQRT1_2, 3);
+    expect(n.y).toBeCloseTo(Math.SQRT1_2, 3);
+  });
+
+  it('pushes a sphere whose center sank below the surface back up through it', () => {
+    const depth = ground.resolveSphere(new THREE.Vector3(20, -3, 40), 1, n);
+    expect(depth).toBeCloseTo(4, 5);
+    expect(n.y).toBe(1);
   });
 });

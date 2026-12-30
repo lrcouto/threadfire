@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BoxCollider, PillarCollider, type Collider } from './colliders';
+import { mulberry32 } from './random';
 
 /**
  * Flight test area: ground, scattered pillars and a ring of gates to thread.
@@ -100,15 +101,4 @@ function createGate(column: THREE.BufferGeometry, material: THREE.Material, widt
   bar.position.y = height + 2.5;
   gate.add(bar);
   return gate;
-}
-
-/** Tiny seeded random generator (mulberry32): same seed, same sequence. Returns 0..1. */
-function mulberry32(seed: number): () => number {
-  let a = seed;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
