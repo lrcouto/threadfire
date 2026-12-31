@@ -42,7 +42,7 @@ describe('obstacle layout', () => {
       const widest = p.radius * Math.max(...p.profile);
       if (p.shape !== 'spire') expect(distanceToRoute(route, p.x, p.z) - widest).toBeGreaterThan(3); // weave spires sit on the lane edge; gate posts flank the route
       expect(p.baseY).toBeLessThanOrEqual(sampleHeight(field, p.x, p.z)); // sunk into the ground, no floating
-      expect(Math.abs(sampleHeight(field, p.x, p.z))).toBeLessThan(P.hills + P.roughness + 1); // not on the cliffs
+      expect(Math.abs(sampleHeight(field, p.x, p.z))).toBeLessThan(P.hills + P.roughness + P.ridges + 1); // not on the cliffs (ridges are fine)
     }
   });
 
@@ -71,7 +71,7 @@ describe('obstacle layout', () => {
     expect(Math.max(...tops)).toBeCloseTo(obstacles.tallest, 6);
   });
 
-  it.each(SEEDS)('seed %i: arches stand on the ground with the opening over the route', (seed) => {
+  it.each(SEEDS)('seed %i: arches stand on the ground; route arches open over the route, scenery ones keep off it', (seed) => {
     const { obstacles, field, route } = generateCourse(seed);
     for (const a of obstacles.arches) {
       const first = a.points[0], last = a.points[a.points.length - 1];
@@ -84,8 +84,9 @@ describe('obstacle layout', () => {
       // The band's lowest point between the ends clears the route: a rock band, not a wall.
       const mid = a.points[Math.floor(a.points.length / 2)];
       const ground = sampleHeight(field, mid.x, mid.z);
-      expect(mid.y - a.radii[Math.floor(a.points.length / 2)] - ground).toBeGreaterThan(40);
-      expect(distanceToRoute(route, mid.x, mid.z)).toBeLessThan(25);
+      expect(mid.y - a.radii[Math.floor(a.points.length / 2)] - ground).toBeGreaterThan(a.onRoute ? 40 : 20);
+      if (a.onRoute) expect(distanceToRoute(route, mid.x, mid.z)).toBeLessThan(25);
+      else expect(distanceToRoute(route, mid.x, mid.z)).toBeGreaterThan(P.obstacles.routeClearance);
     }
   });
 
@@ -101,6 +102,42 @@ describe('obstacle layout', () => {
       .filter((f) => f.kind === 'arch' || f.kind === 'bridge')
       .map((f) => Math.floor((4 * f.routeIndex) / c.route.length))));
     expect([...quarters].sort()).toEqual([0, 1, 2, 3]);
+  });
+
+  it('makes every arch style, on and off the route', () => {
+    const arches = SEEDS.flatMap((s) => generateCourse(s).obstacles.arches);
+    const kinds = new Set(arches.map((a) => `${a.style} ${a.onRoute ? 'route' : 'scenery'}`));
+    expect([...kinds].sort()).toEqual(['bridge route', 'open route', 'open scenery', 'window route', 'window scenery']);
+  });
+
+  it('arch feet differ in thickness', () => {
+    const arches = SEEDS.flatMap((s) => generateCourse(s).obstacles.arches).filter((a) => a.style === 'open');
+    const ratios = arches.map((a) => {
+      const ends = [a.radii[0], a.radii[a.radii.length - 1]];
+      return Math.max(...ends) / Math.min(...ends);
+    });
+    expect(Math.max(...ratios)).toBeGreaterThan(1.3);
+  });
+
+  it.each(SEEDS)('seed %i: a window arch\'s opening is clear right through', (seed) => {
+    const course = generateCourse(seed);
+    const { colliders } = createObstacles(course.obstacles);
+    const c = new THREE.Vector3(), n = new THREE.Vector3();
+    for (const a of course.obstacles.arches.filter((q) => q.style === 'window')) {
+      const first = a.points[0], last = a.points[a.points.length - 1];
+      // Opening center: midway between the feet, halfway up the underside at the middle.
+      const mx = (first.x + last.x) / 2, mz = (first.z + last.z) / 2;
+      const mid = a.points[Math.floor(a.points.length / 2)];
+      const ground = sampleHeight(course.field, mx, mz);
+      const under = mid.y - a.radii[Math.floor(a.points.length / 2)];
+      // Through the hole, square to the line between the feet.
+      const sx = last.x - first.x, sz = last.z - first.z, len = Math.hypot(sx, sz);
+      const fx = -sz / len, fz = sx / len;
+      for (let d = -40; d <= 40; d += 2) {
+        c.set(mx + fx * d, ground + (under - ground) / 2, mz + fz * d);
+        for (const col of colliders) expect(col.resolveSphere(c, 2, n)).toBeLessThanOrEqual(0);
+      }
+    }
   });
 
   it('uses every rock shape', () => {

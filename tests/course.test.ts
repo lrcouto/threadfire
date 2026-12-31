@@ -33,8 +33,46 @@ describe('generateCourse', () => {
     }
   });
 
-  it('the middle of the arena is open ground too', () => {
-    expect(Math.abs(sampleHeight(generateCourse(3).field, 0, 0))).toBeLessThanOrEqual(groundLimit);
+  it('the middle of the arena is open ground too (badlands, not cliffs)', () => {
+    expect(Math.abs(sampleHeight(generateCourse(3).field, 0, 0))).toBeLessThanOrEqual(groundLimit + P.ridges);
+  });
+
+  it.each(SEEDS)('seed %i: the route runs along a dry riverbed, lower than the badlands either side', (seed) => {
+    const { route, field } = generateCourse(seed);
+    let bed = 0, banks = 0;
+    for (let s = 0; s < route.length; s += 5) {
+      const p = route[s], q = route[(s + 1) % route.length];
+      const len = Math.hypot(q.x - p.x, q.z - p.z), sx = (q.z - p.z) / len, sz = -(q.x - p.x) / len;
+      bed += sampleHeight(field, p.x, p.z);
+      // Well out of the riverbed on both sides, but short of the cliffs.
+      const off = P.washWidth + P.washFade + 20;
+      banks += Math.max(sampleHeight(field, p.x + sx * off, p.z + sz * off), sampleHeight(field, p.x - sx * off, p.z - sz * off));
+    }
+    const n = Math.ceil(route.length / 5);
+    expect(banks / n - bed / n).toBeGreaterThan(P.ridges * 0.25);
+  });
+
+  it('the badlands have real relief: ridges and ledges, not just gentle hills', () => {
+    // Sample the middle of the arena, far from the route; count steep steps between neighbours.
+    const sample = (field: ReturnType<typeof generateCourse>['field']) => {
+      const heights: number[] = [];
+      let steep = 0, flat = 0;
+      for (let x = -200; x <= 200; x += 4)
+        for (let z = -200; z <= 200; z += 4) {
+          const h = sampleHeight(field, x, z), next = sampleHeight(field, x + 4, z);
+          heights.push(h);
+          const d = Math.abs(next - h);
+          if (d > 2) steep++;
+          else if (d < 0.5) flat++;
+        }
+      return { range: Math.max(...heights) - Math.min(...heights), steep, flat };
+    };
+    const terraced = sample(generateCourse(5).field);
+    const smooth = sample(generateCourse(5, { ...P, terraceStep: 0 }).field);
+    expect(terraced.range).toBeGreaterThan(P.hills + P.ridges * 0.6);
+    // Ledges: the same climb gathered into flat treads and steep risers.
+    expect(terraced.flat).toBeGreaterThan(smooth.flat * 1.2);
+    expect(terraced.steep).toBeGreaterThan(smooth.steep);
   });
 
   it('spawns on the route, above the ground and below the ceiling, facing along the route', () => {

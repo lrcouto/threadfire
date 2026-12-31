@@ -30,6 +30,16 @@ export interface CourseParams {
   hills: number;
   /** Small bumpiness on top of the hills, and on the cliffs (×4). */
   roughness: number;
+  /** Height of the eroded ridges between gullies (badlands relief) away from the route. */
+  ridges: number;
+  /** Rough distance between ridges. */
+  ridgeSize: number;
+  /** Ridges are eased into ledges this tall, like layered rock. 0 = smooth slopes. */
+  terraceStep: number;
+  /** Half-width of the dry riverbed along the route, kept free of ridges. */
+  washWidth: number;
+  /** Distance over which the ridges rise to full height beyond the riverbed. */
+  washFade: number;
   /** Height-field grid spacing. Larger = fewer, bigger facets (more low-poly). */
   cellSize: number;
   /** Height where the soft ceiling starts. Some rocks (towers) reach past its hard stop. */
@@ -47,6 +57,11 @@ export const DEFAULT_COURSE_PARAMS: CourseParams = {
   cliffVariation: 50,
   hills: 8,
   roughness: 2,
+  ridges: 22,
+  ridgeSize: 110,
+  terraceStep: 10,
+  washWidth: 35,
+  washFade: 70,
   cellSize: 8,
   ceiling: 210,
   obstacles: DEFAULT_OBSTACLE_PARAMS,
@@ -107,6 +122,14 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
   const hillNoise = fractalNoise2D(seed + 1, 2);
   const bumpNoise = fractalNoise2D(seed + 2, 3);
   const cliffTopNoise = fractalNoise2D(seed + 3, 2);
+  const ridgeNoise = fractalNoise2D(seed + 4, 3);
+  // Distance from the route, roughly: the radial gap, shortened where the route runs
+  // slantwise to the radius (slope = dr/dθ / r), so the riverbed keeps its width.
+  const routeDistance = (x: number, z: number) => {
+    const theta = Math.atan2(z, x), r = routeRadiusAt(theta);
+    const slope = (routeRadiusAt(theta + 1e-3) - routeRadiusAt(theta - 1e-3)) / 2e-3 / r;
+    return Math.abs(Math.hypot(x, z) - r) / Math.sqrt(1 + slope * slope);
+  };
   const row = cells + 1;
   for (let j = 0; j <= cells; j++) {
     const z = field.originZ + j * p.cellSize;
@@ -118,7 +141,12 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
       const cliffTop = p.cliffHeight + p.cliffVariation * cliffTopNoise(x / 300, z / 300);
       const ground = p.hills * hillNoise(x / 150, z / 150);
       const bumps = p.roughness * (1 + 3 * cliff) * bumpNoise(x / 40, z / 40);
-      field.heights[j * row + i] = ground * (1 - cliff) + cliffTop * cliff + bumps;
+      // Badlands: sharp ridges where the noise crosses zero, gullies between, eased
+      // into ledges; fading out into a dry riverbed along the route.
+      const wash = smoothstep01((routeDistance(x, z) - p.washWidth) / p.washFade);
+      const ridge = (1 - Math.abs(ridgeNoise(x / p.ridgeSize, z / p.ridgeSize))) ** 3;
+      const relief = terrace(p.ridges * ridge * wash, p.terraceStep);
+      field.heights[j * row + i] = (ground + relief) * (1 - cliff) + cliffTop * cliff + bumps;
     }
   }
 
@@ -158,6 +186,19 @@ function harmonics(random: () => number, count: number, amplitude: number): (the
   for (let s = 0; s < 720; s++) peak = Math.max(peak, Math.abs(raw((s / 720) * 2 * Math.PI)));
   const scale = amplitude / (peak || 1);
   return (theta) => raw(theta) * scale;
+}
+
+function smoothstep01(v: number): number {
+  const t = clamp01(v);
+  return t * t * (3 - 2 * t);
+}
+
+/** Eases heights into flat ledges `step` tall with steep risers between. */
+function terrace(h: number, step: number): number {
+  if (step <= 0) return h;
+  const level = Math.floor(h / step), f = h / step - level;
+  const k = 4; // riser steepness
+  return (level + f ** k / (f ** k + (1 - f) ** k)) * step;
 }
 
 function clamp01(v: number): number {

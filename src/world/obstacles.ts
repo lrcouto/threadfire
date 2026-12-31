@@ -37,11 +37,17 @@ export interface RockPart {
  * radius at each point. Round in cross-section; the mesh adds jagged facets.
  */
 export interface ArchPart {
+  /** `open`: a band with its feet on the ground; `window`: a thick band walled in by rocks, like a hole through a rock wall; `bridge`: a band between two rock tops. */
+  style: ArchStyle;
+  /** Across the route (fly through), or scenery on the open ground. */
+  onRoute: boolean;
   points: { x: number; y: number; z: number }[];
   radii: number[];
   /** Seed for the mesh's facet jitter (looks only, no effect on collision). */
   seed: number;
 }
+
+export type ArchStyle = 'open' | 'window' | 'bridge';
 
 /** Box with its center at (x, y, z), turned by `yaw` about the vertical axis. */
 export interface BoxPart {
@@ -94,6 +100,10 @@ export interface ObstacleParams {
   towerChance: number;
   /** Chance that a scattered rock is a wide, squat butte. */
   butteChance: number;
+  /** Chance that an arch along the route is a window (a hole through a rock wall). */
+  windowChance: number;
+  /** Chance that a scatter attempt is a small arch, as scenery off the route. */
+  scatterArchChance: number;
 }
 
 export const DEFAULT_OBSTACLE_PARAMS: ObstacleParams = {
@@ -105,6 +115,8 @@ export const DEFAULT_OBSTACLE_PARAMS: ObstacleParams = {
   spawnClearance: 150,
   towerChance: 0.15,
   butteChance: 0.15,
+  windowChance: 0.3,
+  scatterArchChance: 0.12,
 };
 
 const ROUTE_SPACING = 4; // must match course.ts
@@ -168,7 +180,7 @@ export function placeObstacles(
   };
 
   // A frame at route sample s: point, forward (along the route) and side (to the left).
-  const frame = (s: number) => {
+  const frame = (s: number): Frame => {
     const a = route[(s - 1 + n) % n], b = route[(s + 1) % n], c = route[s % n];
     const len = Math.hypot(b.x - a.x, b.z - a.z);
     const fx = (b.x - a.x) / len, fz = (b.z - a.z) / len;
@@ -193,8 +205,8 @@ export function placeObstacles(
   };
 
   /** Store an arch center line, keeping `tallest` up to date. */
-  const addArchPart = (points: ArchPart['points'], radii: number[]) => {
-    layout.arches.push({ points, radii, seed: Math.floor(random() * 1e9) });
+  const addArchPart = (style: ArchStyle, onRoute: boolean, points: ArchPart['points'], radii: number[]) => {
+    layout.arches.push({ style, onRoute, points, radii, seed: Math.floor(random() * 1e9) });
     for (let i = 0; i < points.length; i++) layout.tallest = Math.max(layout.tallest, points[i].y + radii[i]);
   };
 
@@ -208,40 +220,66 @@ export function placeObstacles(
   };
 
   /**
-   * A natural arch across the route at sample s: feet on the ground either side,
-   * an opening `width` wide at the ground and `height` tall at the center.
-   * Thick at the feet, thinner at the crown, crown a little off center, leaning.
+   * A natural arch standing across `f` (the opening faces along f's forward
+   * direction): feet on the ground either side, an opening `width` wide at the
+   * ground and `height` tall at the center. Thick at the feet (each foot its own
+   * size), thinner at the crown, crown a little off center, leaning.
+   *
+   * A `window` arch has a massive crown and rocks walled up against both legs to
+   * near its top, so it reads as a hole worn through a rock wall.
    */
-  const addArch = (s: number, width: number, height: number) => {
-    const f = frame(s);
-    const footR = between(8, 13), crownR = between(3.5, 6.5);
-    const half = width / 2 + footR;
-    const ax = f.x - f.sx * half, az = f.z - f.sz * half;
-    const bx = f.x + f.sx * half, bz = f.z + f.sz * half;
-    const ay = groundUnder(ax, az, footR), by = groundUnder(bx, bz, footR);
-    const crownY = sampleHeight(field, f.x, f.z) + height + crownR; // center line at the crown
+  const addArch = (f: Frame, width: number, height: number, style: 'open' | 'window', onRoute: boolean) => {
+    const isWindow = style === 'window';
+    const footA = between(8, 13), footB = between(8, 13);
+    const crownR = isWindow ? between(10, 16) : between(3.5, 6.5);
+    const halfA = width / 2 + footA, halfB = width / 2 + footB;
+    const ax = f.x - f.sx * halfA, az = f.z - f.sz * halfA;
+    const bx = f.x + f.sx * halfB, bz = f.z + f.sz * halfB;
+    const ay = groundUnder(ax, az, footA), by = groundUnder(bx, bz, footB);
+    const underY = sampleHeight(field, f.x, f.z) + height; // top of the opening
     const round = between(0.55, 0.85); // < 1: steep legs; lower = squarer shoulders
     const skew = between(0.8, 1.25); // moves the crown off center
-    const wobble = wobbler(height * 0.12);
+    const wobble = wobbler(height * (isWindow ? 0.06 : 0.12));
+    // The curve is the edge of the opening (u across, v up), from one foot's inner
+    // side to the other's. The band's center line sits one band radius outside it,
+    // so the band's inner surface follows the opening and can't fold over itself
+    // however sharp the crown or thick the band.
+    const opening = (t: number) => {
+      const tt = Math.min(1, Math.max(0, t)) ** skew;
+      return {
+        u: -width / 2 + width * tt,
+        v: ay + (by - ay) * tt + (underY - (ay + by) / 2) * Math.sin(Math.PI * tt) ** round,
+      };
+    };
     const points: ArchPart['points'] = [], radii: number[] = [];
     for (let i = 0; i <= ARCH_SEGMENTS; i++) {
-      const t = (i / ARCH_SEGMENTS) ** skew;
-      const lift = Math.sin(Math.PI * t) ** round;
-      const baseY = ay + (by - ay) * t;
-      const w = wobble(t);
-      points.push({
-        x: ax + (bx - ax) * t + f.fx * w,
-        y: baseY + (crownY - (ay + by) / 2) * lift,
-        z: az + (bz - az) * t + f.fz * w,
-      });
-      radii.push((crownR + (footR - crownR) * (1 - Math.sin(Math.PI * t)) ** 1.2) * between(0.92, 1.08));
+      const t = i / ARCH_SEGMENTS;
+      const o = opening(t);
+      // Outward normal of the opening edge, from a small step either side (one-sided at the ends).
+      const e = 1e-3, before = opening(t - e), after = opening(t + e);
+      const du = after.u - before.u, dv = after.v - before.v, len = Math.hypot(du, dv);
+      const nu = -dv / len, nv = du / len;
+      const tt = t ** skew;
+      const footR = footA + (footB - footA) * tt;
+      const r = (crownR + (footR - crownR) * (1 - Math.sin(Math.PI * tt)) ** 1.2) * between(0.92, 1.08);
+      const u = o.u + nu * r, w = wobble(tt);
+      points.push({ x: f.x + f.sx * u + f.fx * w, y: o.v + nv * r, z: f.z + f.sz * u + f.fz * w });
+      radii.push(r);
     }
-    addArchPart(points, radii);
-    // Often a rock mass at one foot, so the arch grows out of something.
-    if (random() < 0.6) {
-      const side = random() < 0.5 ? -1 : 1, out = half + footR * 0.5;
-      addRock(random() < 0.5 ? 'butte' : 'column', f.x + f.sx * side * out, f.z + f.sz * side * out,
-        footR * between(1, 1.4), height * between(0.3, 0.6));
+    addArchPart(style, onRoute, points, radii);
+
+    const footRock = (side: number, footR: number, half: number, size: number, rockHeight: number) => {
+      const out = half + footR * 0.6;
+      addRock(random() < 0.5 ? 'butte' : 'column', f.x + f.sx * side * out, f.z + f.sz * side * out, footR * size, rockHeight);
+    };
+    if (isWindow) {
+      // Walls against both legs, up to just below the crown, so only the opening shows through.
+      footRock(-1, footA, halfA, between(1.3, 1.7), (height + crownR) * between(0.85, 1));
+      footRock(1, footB, halfB, between(1.3, 1.7), (height + crownR) * between(0.85, 1));
+    } else if (random() < 0.6) {
+      // Often a rock mass at one foot, so the arch grows out of something.
+      if (random() < 0.5) footRock(-1, footA, halfA, between(1, 1.4), height * between(0.3, 0.6));
+      else footRock(1, footB, halfB, between(1, 1.4), height * between(0.3, 0.6));
     }
   };
 
@@ -274,16 +312,18 @@ export function placeObstacles(
       });
       radii.push(deckR * (1 + 0.6 * (1 - Math.sin(Math.PI * t)) ** 2) * between(0.92, 1.08)); // thicker where it meets the rocks
     }
-    addArchPart(points, radii);
+    addArchPart('bridge', true, points, radii);
   };
 
   const features: Record<RouteKind, (s: number) => Feature | null> = {
     arch: (s) => {
       const f = frame(s);
-      const width = between(40, 90), height = between(50, 150);
-      const radius = width / 2 + 13 * 1.5 + 1.4 * 13 * 1.3 + 4; // widest foot plus a foot rock pushed outward
+      const style = random() < p.windowChance ? 'window' : 'open';
+      const width = style === 'window' ? between(30, 55) : between(40, 90);
+      const height = style === 'window' ? between(45, 110) : between(50, 150);
+      const radius = archReach(style, width);
       if (!fits(f.x, f.z, radius)) return null;
-      addArch(s, width, height);
+      addArch(f, width, height, style, true);
       return { kind: 'arch', x: f.x, z: f.z, radius, routeIndex: s };
     },
     bridge: (s) => {
@@ -378,6 +418,19 @@ export function placeObstacles(
     const theta = random() * 2 * Math.PI;
     const d = Math.sqrt(random()) * (boundaryAt(theta) - 40);
     const x = Math.cos(theta) * d, z = Math.sin(theta) * d;
+    if (random() < p.scatterArchChance) {
+      // A small arch as scenery, turned any way: fly through it if you like.
+      const style = random() < p.windowChance ? 'window' : 'open';
+      const width = between(25, 60), height = between(30, 90);
+      const radius = archReach(style, width);
+      if (Math.hypot(x - spawn.x, z - spawn.z) < p.spawnClearance / 2 + radius) continue;
+      if (distanceToRoute(x, z) < p.routeClearance + radius) continue;
+      if (!fits(x, z, radius)) continue;
+      const a = random() * 2 * Math.PI;
+      addArch({ x, z, fx: Math.cos(a), fz: Math.sin(a), sx: Math.sin(a), sz: -Math.cos(a) }, width, height, style, false);
+      layout.features.push({ kind: 'scatter', x, z, radius, routeIndex: -1 });
+      continue;
+    }
     const roll = random();
     const butte = roll < p.butteChance;
     const tower = !butte && roll < p.butteChance + p.towerChance;
@@ -400,6 +453,25 @@ export function placeObstacles(
   }
 
   return layout;
+}
+
+/** A point with a forward direction (fx, fz) and the side direction to its left (sx, sz), unit length. */
+interface Frame {
+  x: number;
+  z: number;
+  fx: number;
+  fz: number;
+  sx: number;
+  sz: number;
+}
+
+/**
+ * How far an arch's parts can reach from its center, for spacing: half the opening,
+ * the widest foot, and the foot rocks (pushed out 0.6 foot radii, widest profile 1.3).
+ */
+function archReach(style: 'open' | 'window', width: number): number {
+  const foot = 13, rock = style === 'window' ? 1.7 : 1.4; // largest foot radius, largest foot-rock size
+  return width / 2 + foot * 1.6 + foot * rock * 1.3 + 4;
 }
 
 /** Everyday rock shapes, by chance. Buttes and towers are chosen deliberately. */
