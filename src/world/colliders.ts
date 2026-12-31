@@ -234,3 +234,45 @@ export class RockCollider implements Collider {
     return depth;
   }
 }
+
+/**
+ * Rock arch or bridge: a band of rock around a center line, as a chain of tapered
+ * capsules (radius interpolated along each segment). Matches the arch mesh, whose
+ * rings are built from the same points and radii.
+ */
+export class ArchCollider implements Collider {
+  private readonly points: THREE.Vector3[];
+  private readonly radii: number[];
+  /** Bounding sphere around the whole band, for a quick miss. */
+  private readonly center = new THREE.Vector3();
+  private readonly bound: number;
+  private readonly segment = new THREE.Line3();
+  private readonly closest = new THREE.Vector3();
+
+  constructor(points: { x: number; y: number; z: number }[], radii: number[]) {
+    this.points = points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+    this.radii = radii;
+    for (const p of this.points) this.center.add(p);
+    this.center.divideScalar(this.points.length);
+    this.bound = Math.max(...this.points.map((p, i) => p.distanceTo(this.center) + radii[i]));
+  }
+
+  resolveSphere(center: THREE.Vector3, r: number, outNormal: THREE.Vector3): number {
+    if (center.distanceTo(this.center) > this.bound + r) return 0;
+    let best = 0;
+    for (let i = 0; i < this.points.length - 1; i++) {
+      this.segment.set(this.points[i], this.points[i + 1]);
+      const t = this.segment.closestPointToPointParameter(center, true);
+      this.segment.at(t, this.closest);
+      const band = this.radii[i] + (this.radii[i + 1] - this.radii[i]) * t;
+      const dist = center.distanceTo(this.closest);
+      const depth = band + r - dist;
+      if (depth > best) {
+        best = depth;
+        if (dist === 0) outNormal.set(0, 1, 0);
+        else outNormal.subVectors(center, this.closest).divideScalar(dist);
+      }
+    }
+    return best;
+  }
+}

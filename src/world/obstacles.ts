@@ -6,8 +6,9 @@ import { mulberry32 } from './random';
  * Obstacle layout for a course, as plain data: what goes where, not how it looks.
  * Features (gates, gate runs, weave poles, rock forests) are placed along the
  * route, each facing along it; single rocks and small clusters are scattered over
- * the open ground away from the route. Everything is built from two parts:
- * eroded rock columns and oriented boxes (gate crossbars).
+ * the open ground away from the route. Everything is built from three parts:
+ * eroded rock columns, arches (a thick rock band along a curve) and oriented
+ * boxes (gate crossbars).
  */
 
 /** Eroded rock shapes. */
@@ -30,6 +31,18 @@ export interface RockPart {
   seed: number;
 }
 
+/**
+ * Rock arch or bridge: a thick band of rock swept along a curve. `points` is the
+ * center line (foot to foot, or rock to rock for a bridge) and `radii` the band's
+ * radius at each point. Round in cross-section; the mesh adds jagged facets.
+ */
+export interface ArchPart {
+  points: { x: number; y: number; z: number }[];
+  radii: number[];
+  /** Seed for the mesh's facet jitter (looks only, no effect on collision). */
+  seed: number;
+}
+
 /** Box with its center at (x, y, z), turned by `yaw` about the vertical axis. */
 export interface BoxPart {
   x: number;
@@ -41,7 +54,9 @@ export interface BoxPart {
   sizeZ: number;
 }
 
-export type FeatureKind = 'gate' | 'gateRun' | 'weave' | 'forest' | 'scatter';
+export type FeatureKind = 'gate' | 'gateRun' | 'weave' | 'forest' | 'arch' | 'bridge' | 'scatter';
+/** Feature kinds picked by weight while walking the route. */
+type RouteKind = Exclude<FeatureKind, 'scatter'>;
 
 /** One placed obstacle, for spacing checks, debugging and tests. */
 export interface Feature {
@@ -56,6 +71,7 @@ export interface Feature {
 
 export interface ObstacleLayout {
   rocks: RockPart[];
+  arches: ArchPart[];
   boxes: BoxPart[];
   features: Feature[];
   /** Highest point of any obstacle. */
@@ -67,7 +83,7 @@ export interface ObstacleParams {
   spacingMin: number;
   spacingMax: number;
   /** Relative chance of each feature type along the route. */
-  weights: Record<Exclude<FeatureKind, 'scatter'>, number>;
+  weights: Record<RouteKind, number>;
   /** Attempts at scattered rocks/clusters off the route. */
   scatterTries: number;
   /** Scattered rocks keep at least this far from the route. */
@@ -83,7 +99,7 @@ export interface ObstacleParams {
 export const DEFAULT_OBSTACLE_PARAMS: ObstacleParams = {
   spacingMin: 90,
   spacingMax: 170,
-  weights: { gate: 3, gateRun: 1.5, weave: 1.5, forest: 3 },
+  weights: { gate: 2, gateRun: 1.5, weave: 1.5, forest: 3, arch: 2, bridge: 1.5 },
   scatterTries: 250,
   routeClearance: 40,
   spawnClearance: 150,
@@ -95,6 +111,7 @@ const ROUTE_SPACING = 4; // must match course.ts
 const FEATURE_GAP = 20; // free ground kept between features
 const SINK = 2; // how far rocks go into the ground
 const PROFILE_RINGS = 8; // profile has this many segments (one more value)
+const ARCH_SEGMENTS = 16; // arch center line has this many segments
 
 export function placeObstacles(
   route: RoutePoint[],
@@ -109,7 +126,7 @@ export function placeObstacles(
   const p = params;
   const random = mulberry32(seed + 100);
   const between = (lo: number, hi: number) => lo + random() * (hi - lo);
-  const layout: ObstacleLayout = { rocks: [], boxes: [], features: [], tallest: 0 };
+  const layout: ObstacleLayout = { rocks: [], arches: [], boxes: [], features: [], tallest: 0 };
   const n = route.length;
 
   const groundUnder = (x: number, z: number, radius: number) => {
@@ -175,7 +192,108 @@ export function placeObstacles(
     addBox({ x: cx, y: top + bar / 2 - 1, z: cz, yaw, sizeX: postRadius * 1.6, sizeY: bar, sizeZ: span });
   };
 
-  const features: Record<Exclude<FeatureKind, 'scatter'>, (s: number) => Feature | null> = {
+  /** Store an arch center line, keeping `tallest` up to date. */
+  const addArchPart = (points: ArchPart['points'], radii: number[]) => {
+    layout.arches.push({ points, radii, seed: Math.floor(random() * 1e9) });
+    for (let i = 0; i < points.length; i++) layout.tallest = Math.max(layout.tallest, points[i].y + radii[i]);
+  };
+
+  /**
+   * Sideways wobble for an arch center line, zero at both ends: a slow lean plus
+   * a gentle S-bend, so the band isn't a flat curve in one plane.
+   */
+  const wobbler = (amount: number) => {
+    const lean = between(-1, 1) * amount, bend = between(-0.5, 0.5) * amount, phase = between(0, 2 * Math.PI);
+    return (t: number) => Math.sin(Math.PI * t) * (lean + bend * Math.sin(3 * Math.PI * t + phase));
+  };
+
+  /**
+   * A natural arch across the route at sample s: feet on the ground either side,
+   * an opening `width` wide at the ground and `height` tall at the center.
+   * Thick at the feet, thinner at the crown, crown a little off center, leaning.
+   */
+  const addArch = (s: number, width: number, height: number) => {
+    const f = frame(s);
+    const footR = between(8, 13), crownR = between(3.5, 6.5);
+    const half = width / 2 + footR;
+    const ax = f.x - f.sx * half, az = f.z - f.sz * half;
+    const bx = f.x + f.sx * half, bz = f.z + f.sz * half;
+    const ay = groundUnder(ax, az, footR), by = groundUnder(bx, bz, footR);
+    const crownY = sampleHeight(field, f.x, f.z) + height + crownR; // center line at the crown
+    const round = between(0.55, 0.85); // < 1: steep legs; lower = squarer shoulders
+    const skew = between(0.8, 1.25); // moves the crown off center
+    const wobble = wobbler(height * 0.12);
+    const points: ArchPart['points'] = [], radii: number[] = [];
+    for (let i = 0; i <= ARCH_SEGMENTS; i++) {
+      const t = (i / ARCH_SEGMENTS) ** skew;
+      const lift = Math.sin(Math.PI * t) ** round;
+      const baseY = ay + (by - ay) * t;
+      const w = wobble(t);
+      points.push({
+        x: ax + (bx - ax) * t + f.fx * w,
+        y: baseY + (crownY - (ay + by) / 2) * lift,
+        z: az + (bz - az) * t + f.fz * w,
+      });
+      radii.push((crownR + (footR - crownR) * (1 - Math.sin(Math.PI * t)) ** 1.2) * between(0.92, 1.08));
+    }
+    addArchPart(points, radii);
+    // Often a rock mass at one foot, so the arch grows out of something.
+    if (random() < 0.6) {
+      const side = random() < 0.5 ? -1 : 1, out = half + footR * 0.5;
+      addRock(random() < 0.5 ? 'butte' : 'column', f.x + f.sx * side * out, f.z + f.sz * side * out,
+        footR * between(1, 1.4), height * between(0.3, 0.6));
+    }
+  };
+
+  /**
+   * A rock bridge across the route at sample s: a nearly flat band between the
+   * tops of two big rocks standing either side, `deck` above the route's ground.
+   */
+  const addBridge = (s: number, span: number, deck: number) => {
+    const f = frame(s);
+    const rockR = between(10, 16), deckR = between(4.5, 7.5);
+    const half = span / 2;
+    const deckY = sampleHeight(field, f.x, f.z) + deck;
+    const ends = [-1, 1].map((side) => {
+      const x = f.x + f.sx * side * half, z = f.z + f.sz * side * half;
+      const top = deckY + between(4, 20);
+      addRock(random() < 0.6 ? 'butte' : 'column', x, z, rockR, top - sampleHeight(field, x, z));
+      return { x, y: deckY + between(-3, 3), z };
+    });
+    const [a, b] = ends;
+    const rise = between(3, 10);
+    const wobble = wobbler(span * 0.06);
+    const points: ArchPart['points'] = [], radii: number[] = [];
+    for (let i = 0; i <= ARCH_SEGMENTS; i++) {
+      const t = i / ARCH_SEGMENTS;
+      const w = wobble(t);
+      points.push({
+        x: a.x + (b.x - a.x) * t + f.fx * w,
+        y: a.y + (b.y - a.y) * t + rise * Math.sin(Math.PI * t),
+        z: a.z + (b.z - a.z) * t + f.fz * w,
+      });
+      radii.push(deckR * (1 + 0.6 * (1 - Math.sin(Math.PI * t)) ** 2) * between(0.92, 1.08)); // thicker where it meets the rocks
+    }
+    addArchPart(points, radii);
+  };
+
+  const features: Record<RouteKind, (s: number) => Feature | null> = {
+    arch: (s) => {
+      const f = frame(s);
+      const width = between(40, 90), height = between(50, 150);
+      const radius = width / 2 + 13 * 1.5 + 1.4 * 13 * 1.3 + 4; // widest foot plus a foot rock pushed outward
+      if (!fits(f.x, f.z, radius)) return null;
+      addArch(s, width, height);
+      return { kind: 'arch', x: f.x, z: f.z, radius, routeIndex: s };
+    },
+    bridge: (s) => {
+      const f = frame(s);
+      const span = between(70, 120);
+      const radius = span / 2 + 16 * 1.3 + 10; // end rocks' widest reach
+      if (!fits(f.x, f.z, radius)) return null;
+      addBridge(s, span, between(60, 140));
+      return { kind: 'bridge', x: f.x, z: f.z, radius, routeIndex: s };
+    },
     gate: (s) => {
       const f = frame(s);
       const width = between(25, 60), height = between(40, 150);

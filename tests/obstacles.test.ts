@@ -14,7 +14,7 @@ describe('obstacle layout', () => {
 
   it('uses every kind of feature across seeds', () => {
     const kinds = new Set(SEEDS.flatMap((s) => generateCourse(s).obstacles.features.map((f) => f.kind)));
-    expect([...kinds].sort()).toEqual(['forest', 'gate', 'gateRun', 'scatter', 'weave']);
+    expect([...kinds].sort()).toEqual(['arch', 'bridge', 'forest', 'gate', 'gateRun', 'scatter', 'weave']);
   });
 
   it.each(SEEDS)('seed %i: features never overlap', (seed) => {
@@ -63,8 +63,44 @@ describe('obstacle layout', () => {
 
   it('tracks the tallest obstacle', () => {
     const { obstacles } = generateCourse(6);
-    const tops = [...obstacles.rocks.map((p) => p.baseY + p.height), ...obstacles.boxes.map((b) => b.y + b.sizeY / 2)];
+    const tops = [
+      ...obstacles.rocks.map((p) => p.baseY + p.height),
+      ...obstacles.arches.flatMap((a) => a.points.map((q, i) => q.y + a.radii[i])),
+      ...obstacles.boxes.map((b) => b.y + b.sizeY / 2),
+    ];
     expect(Math.max(...tops)).toBeCloseTo(obstacles.tallest, 6);
+  });
+
+  it.each(SEEDS)('seed %i: arches stand on the ground with the opening over the route', (seed) => {
+    const { obstacles, field, route } = generateCourse(seed);
+    for (const a of obstacles.arches) {
+      const first = a.points[0], last = a.points[a.points.length - 1];
+      // Ends are sunk: into the ground (arch feet) or inside a rock (bridge ends).
+      for (const end of [first, last]) {
+        const sunkInGround = end.y <= sampleHeight(field, end.x, end.z);
+        const inRock = obstacles.rocks.some((r) => Math.hypot(r.x - end.x, r.z - end.z) < r.radius * 0.5 && end.y < r.baseY + r.height);
+        expect(sunkInGround || inRock).toBe(true);
+      }
+      // The band's lowest point between the ends clears the route: a rock band, not a wall.
+      const mid = a.points[Math.floor(a.points.length / 2)];
+      const ground = sampleHeight(field, mid.x, mid.z);
+      expect(mid.y - a.radii[Math.floor(a.points.length / 2)] - ground).toBeGreaterThan(40);
+      expect(distanceToRoute(route, mid.x, mid.z)).toBeLessThan(25);
+    }
+  });
+
+  it('places a few arches and bridges per course, spread around the loop', () => {
+    const courses = SEEDS.map((s) => generateCourse(s));
+    const count = (kind: string) => courses.reduce((n, c) => n + c.obstacles.features.filter((f) => f.kind === kind).length, 0) / SEEDS.length;
+    expect(count('arch')).toBeGreaterThan(1.5);
+    expect(count('arch')).toBeLessThan(6);
+    expect(count('bridge')).toBeGreaterThan(1);
+    expect(count('bridge')).toBeLessThan(5);
+    // Across seeds they turn up in every quarter of the loop, not bunched near the start.
+    const quarters = new Set(courses.flatMap((c) => c.obstacles.features
+      .filter((f) => f.kind === 'arch' || f.kind === 'bridge')
+      .map((f) => Math.floor((4 * f.routeIndex) / c.route.length))));
+    expect([...quarters].sort()).toEqual([0, 1, 2, 3]);
   });
 
   it('uses every rock shape', () => {
@@ -78,8 +114,9 @@ describe('createObstacles', () => {
   const { root, colliders } = createObstacles(course.obstacles);
 
   it('makes one merged rock mesh, one mesh per box, and one collider per part', () => {
-    expect(root.children.length).toBe(1 + course.obstacles.boxes.length);
-    expect(colliders.length).toBe(course.obstacles.rocks.length + course.obstacles.boxes.length);
+    const { rocks, arches, boxes } = course.obstacles;
+    expect(root.children.length).toBe(1 + boxes.length);
+    expect(colliders.length).toBe(rocks.length + arches.length + boxes.length);
   });
 
   it('rock faces point outward (visible from outside) and the top faces up', () => {
@@ -114,9 +151,35 @@ describe('createObstacles', () => {
     expect(inside / total).toBeGreaterThan(0.97);
   });
 
+  it('arch faces point outward, away from the center line', () => {
+    for (const arch of course.obstacles.arches) {
+      const only = createObstacles({ rocks: [], arches: [arch], boxes: [], features: [], tallest: 0 });
+      const mesh = only.root.getObjectByName('rocks') as THREE.Mesh;
+      const pos = mesh.geometry.getAttribute('position');
+      const nrm = mesh.geometry.getAttribute('normal');
+      const line = arch.points.map((q) => new THREE.Vector3(q.x, q.y, q.z));
+      const seg = new THREE.Line3(), closest = new THREE.Vector3(), centroid = new THREE.Vector3(), v = new THREE.Vector3(), nn = new THREE.Vector3();
+      // Band triangles come first, then 2 caps of `sides` triangles: total = 2 · points · sides.
+      const sides = pos.count / 3 / (2 * line.length);
+      for (let t = 0; t < pos.count / 3 - 2 * sides; t++) {
+        centroid.set(0, 0, 0);
+        for (let k = 0; k < 3; k++) centroid.add(v.fromBufferAttribute(pos, t * 3 + k));
+        centroid.divideScalar(3);
+        let best = Infinity, out = new THREE.Vector3();
+        for (let i = 0; i < line.length - 1; i++) {
+          seg.set(line[i], line[i + 1]).closestPointToPoint(centroid, true, closest);
+          const d = closest.distanceTo(centroid);
+          if (d < best) { best = d; out = centroid.clone().sub(closest); }
+        }
+        nn.fromBufferAttribute(nrm, t * 3);
+        expect(nn.dot(out)).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it('box colliders sit where their meshes are, turned the same way', () => {
     const b = course.obstacles.boxes[0];
-    const col = colliders[course.obstacles.rocks.length]; // boxes come after rocks
+    const col = colliders[course.obstacles.rocks.length + course.obstacles.arches.length]; // boxes come after rocks and arches
     const n = new THREE.Vector3();
     // A point just inside the box's end along its local Z (turned by yaw) is inside; just past it is not.
     const along = new THREE.Vector3(Math.sin(b.yaw), 0, Math.cos(b.yaw));

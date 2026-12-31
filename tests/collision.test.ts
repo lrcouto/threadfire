@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Dragon } from '../src/entities/Dragon';
 import { FlightModel } from '../src/flight/FlightModel';
 import { neutralActions } from '../src/input/actions';
-import { BoxCollider, HeightFieldCollider, PillarCollider, RockCollider, type Collider } from '../src/world/colliders';
+import { ArchCollider, BoxCollider, HeightFieldCollider, PillarCollider, RockCollider, type Collider } from '../src/world/colliders';
 import type { HeightField } from '../src/world/course';
 import { DT } from './helpers';
 
@@ -59,6 +59,43 @@ function flyInto(colliders: Collider[], start: THREE.Vector3, seconds = 2) {
   dragon.dispose();
   return { bumps, stuckFrames, minSpeed };
 }
+
+describe('ArchCollider', () => {
+  // A half-circle arch of radius 30 in the x-y plane, band radius 4 (6 at the feet).
+  const points = Array.from({ length: 17 }, (_, i) => {
+    const a = Math.PI * (1 - i / 16);
+    return { x: Math.cos(a) * 30, y: Math.sin(a) * 30, z: 0 };
+  });
+  const radii = points.map((_, i) => (i === 0 || i === 16 ? 6 : 4));
+  const arch = new ArchCollider(points, radii);
+  const n = new THREE.Vector3();
+
+  it('lets you fly through the opening', () => {
+    expect(arch.resolveSphere(new THREE.Vector3(0, 10, 0), 2, n)).toBe(0);
+    expect(arch.resolveSphere(new THREE.Vector3(0, 22, 0), 2, n)).toBe(0);
+  });
+
+  it('is hit at the crown, from below, pushing down', () => {
+    expect(arch.resolveSphere(new THREE.Vector3(0, 25, 0), 2, n)).toBeGreaterThan(0);
+    expect(n.y).toBeLessThan(-0.9);
+  });
+
+  it('is hit from above and from the side, pushing outward', () => {
+    expect(arch.resolveSphere(new THREE.Vector3(0, 35, 0), 2, n)).toBeGreaterThan(0);
+    expect(n.y).toBeGreaterThan(0.9);
+    expect(arch.resolveSphere(new THREE.Vector3(0, 30, 5), 2, n)).toBeGreaterThan(0);
+    expect(n.z).toBeGreaterThan(0.9);
+  });
+
+  it('uses the thicker radius at the feet', () => {
+    expect(arch.resolveSphere(new THREE.Vector3(30, 0, 6.5), 1, n)).toBeGreaterThan(0);
+    expect(arch.resolveSphere(new THREE.Vector3(0, 30, 6.5), 1, n)).toBe(0);
+  });
+
+  it('misses far away', () => {
+    expect(arch.resolveSphere(new THREE.Vector3(0, 0, 100), 2, n)).toBe(0);
+  });
+});
 
 describe('dragon vs pillar', () => {
   const pillar = [new PillarCollider(0, -60, 6, 100)];
