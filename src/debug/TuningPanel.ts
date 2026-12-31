@@ -73,6 +73,7 @@ export class TuningPanel {
     const controls = this.gui.addFolder('Controls & camera');
     controls.add(t.keyboard, 'rampPerSecond', 1, 30, 0.5).name('key ramp (1/s)');
     controls.add(t.camera, 'sensitivity', 0.0005, 0.01, 0.0001).name('mouse sensitivity');
+    controls.add(t.camera, 'wheelZoom').name('mouse wheel zoom');
     controls.add(t.camera, 'distance', t.camera.minDistance, t.camera.maxDistance, 0.5).name('camera distance').listen();
     controls.add(t.camera, 'height', 0, 10, 0.1).name('camera height');
 

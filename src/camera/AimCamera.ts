@@ -21,6 +21,11 @@ export class AimCamera {
   sensitivity = 0.0025;
   minDistance = 6;
   maxDistance = 40;
+  /**
+   * Mouse wheel zoom. Off for play (tester feedback: max zoom-out is just an
+   * advantage), on only from the debug tuning panel.
+   */
+  wheelZoom = false;
   maxPitch = 1.4;
   /** Gamepad look speed at full stick, radians per second. */
   stickYawSpeed = 3;
@@ -82,6 +87,7 @@ export class AimCamera {
   };
 
   private onWheel = (e: WheelEvent): void => {
+    if (!this.wheelZoom) return;
     this.distance = THREE.MathUtils.clamp(this.distance * (1 + e.deltaY * 0.001), this.minDistance, this.maxDistance);
   };
 }
