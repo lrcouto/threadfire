@@ -37,8 +37,10 @@ export interface RockPart {
  * radius at each point. Round in cross-section; the mesh adds jagged facets.
  */
 export interface ArchPart {
-  /** `open`: a band with its feet on the ground; `window`: a thick band walled in by rocks, like a hole through a rock wall; `bridge`: a band between two rock tops. */
+  /** `open`: a band with its feet on the ground; `window`: a thick band walled in by rocks, like a hole through a rock wall; `bridge`: a band between two rock tops; `lintel`: a gateway's top band, at the ceiling's hard stop. */
   style: ArchStyle;
+  /** Part of a gateway: towers past the hard stop either side, a lintel on top, so you can't fly over. */
+  gateway: boolean;
   /** Across the route (fly through), or scenery on the open ground. */
   onRoute: boolean;
   points: { x: number; y: number; z: number }[];
@@ -47,7 +49,7 @@ export interface ArchPart {
   seed: number;
 }
 
-export type ArchStyle = 'open' | 'window' | 'bridge';
+export type ArchStyle = 'open' | 'window' | 'bridge' | 'lintel';
 
 /** Box with its center at (x, y, z), turned by `yaw` about the vertical axis. */
 export interface BoxPart {
@@ -104,6 +106,11 @@ export interface ObstacleParams {
   windowChance: number;
   /** Chance that a scatter attempt is a small arch, as scenery off the route. */
   scatterArchChance: number;
+  /** Extra scatter attempts inside the route's loop, and their mix: denser, taller rock in the center. */
+  centerTries: number;
+  centerMix: ScatterMix;
+  /** Chance that a route arch is a gateway (towers + lintel at the hard stop: fly through, not over). The first one always is; at most two per course. */
+  gatewayChance: number;
 }
 
 export const DEFAULT_OBSTACLE_PARAMS: ObstacleParams = {
@@ -117,12 +124,17 @@ export const DEFAULT_OBSTACLE_PARAMS: ObstacleParams = {
   butteChance: 0.15,
   windowChance: 0.3,
   scatterArchChance: 0.12,
+  gatewayChance: 0.25,
+  centerTries: 900,
+  centerMix: { towerChance: 0.2, butteChance: 0.1, clusterChance: 0.6, clusterMin: 3, clusterMax: 6, spreadMin: 18, spreadMax: 30, gap: 8 },
 };
 
 const ROUTE_SPACING = 4; // must match course.ts
 const FEATURE_GAP = 20; // free ground kept between features
 const RETRY_STEP = 30; // how far along the route to try again when a feature doesn't fit
 const RETRIES = 3;
+const MAX_GATEWAYS = 2;
+const HARD_STOP = 20; // above the ceiling: FlightModel's default ceilingSoftness, the highest anyone gets
 const SINK = 2; // how far rocks go into the ground
 const PROFILE_RINGS = 8; // profile has this many segments (one more value)
 const ARCH_SEGMENTS = 16; // arch center line has this many segments
@@ -174,9 +186,9 @@ export function placeObstacles(
   const start = Math.ceil(p.spawnClearance / ROUTE_SPACING);
   const end = n - Math.ceil(p.spawnClearance / 4 / ROUTE_SPACING);
   const spawn = route[0];
-  const fits = (x: number, z: number, radius: number) =>
+  const fits = (x: number, z: number, radius: number, gap = FEATURE_GAP) =>
     Math.hypot(x - spawn.x, z - spawn.z) > radius + p.spawnClearance / 4 &&
-    layout.features.every((f) => Math.hypot(f.x - x, f.z - z) > f.radius + radius + FEATURE_GAP);
+    layout.features.every((f) => Math.hypot(f.x - x, f.z - z) > f.radius + radius + gap);
   const distanceToRoute = (x: number, z: number) => {
     let best = Infinity;
     for (let s = 0; s < n; s += 2) best = Math.min(best, Math.hypot(route[s].x - x, route[s].z - z));
@@ -209,8 +221,8 @@ export function placeObstacles(
   };
 
   /** Store an arch center line, keeping `tallest` up to date. */
-  const addArchPart = (style: ArchStyle, onRoute: boolean, points: ArchPart['points'], radii: number[]) => {
-    layout.arches.push({ style, onRoute, points, radii, seed: Math.floor(random() * 1e9) });
+  const addArchPart = (style: ArchStyle, onRoute: boolean, points: ArchPart['points'], radii: number[], gateway = false) => {
+    layout.arches.push({ style, gateway, onRoute, points, radii, seed: Math.floor(random() * 1e9) });
     for (let i = 0; i < points.length; i++) layout.tallest = Math.max(layout.tallest, points[i].y + radii[i]);
   };
 
@@ -224,6 +236,45 @@ export function placeObstacles(
   };
 
   /**
+   * A nearly straight band of rock from a to b (ends inside rocks), arching up by
+   * `rise` in the middle (negative sags), leaning a little along f's forward
+   * direction. Thicker at the ends, where it meets the rocks.
+   */
+  const addSpan = (f: Frame, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number },
+    bandR: number, rise: number, style: ArchStyle, gateway: boolean) => {
+    const wobble = wobbler(Math.hypot(b.x - a.x, b.z - a.z) * 0.06);
+    const points: ArchPart['points'] = [], radii: number[] = [];
+    for (let i = 0; i <= ARCH_SEGMENTS; i++) {
+      const t = i / ARCH_SEGMENTS;
+      const w = wobble(t);
+      points.push({
+        x: a.x + (b.x - a.x) * t + f.fx * w,
+        y: a.y + (b.y - a.y) * t + rise * Math.sin(Math.PI * t),
+        z: a.z + (b.z - a.z) * t + f.fz * w,
+      });
+      radii.push(bandR * (1 + 0.6 * (1 - Math.sin(Math.PI * t)) ** 2) * between(0.92, 1.08));
+    }
+    addArchPart(style, true, points, radii, gateway);
+  };
+
+  /**
+   * A gateway's shape, decided before its parts: the lintel sits on the hard stop
+   * (the highest a dragon can fly runs into it), and the arch below is built up to
+   * leave a slot of `slot` under the lintel: wide (tower to tower) but short.
+   */
+  const gatewayPlan = () => {
+    const lintelY = ceiling + HARD_STOP, lintelR = between(6, 9), slot = between(45, 65);
+    return { lintelY, lintelR, lowTop: lintelY - lintelR - slot };
+  };
+  type GatewayPlan = ReturnType<typeof gatewayPlan>;
+
+  /** A gateway's top: a straight band across the tower tops, centered on the hard stop. */
+  const addLintel = (f: Frame, a: { x: number; z: number; top: number }, b: { x: number; z: number; top: number }, plan: GatewayPlan) => {
+    const end = (t: { x: number; z: number; top: number }) => ({ x: t.x, y: Math.min(plan.lintelY + between(-2, 2), t.top - 6), z: t.z });
+    addSpan(f, end(a), end(b), plan.lintelR, between(-3, 1), 'lintel', true);
+  };
+
+  /**
    * A natural arch standing across `f` (the opening faces along f's forward
    * direction): feet on the ground either side, an opening `width` wide at the
    * ground and `height` tall at the center. Thick at the feet (each foot its own
@@ -232,10 +283,16 @@ export function placeObstacles(
    * A `window` arch has a massive crown and rocks walled up against both legs to
    * near its top, so it reads as a hole worn through a rock wall.
    */
-  const addArch = (f: Frame, width: number, height: number, style: 'open' | 'window', onRoute: boolean) => {
+  const addArch = (f: Frame, width: number, openingHeight: number, style: 'open' | 'window', onRoute: boolean, gateway = false) => {
     const isWindow = style === 'window';
-    const footA = between(8, 13), footB = between(8, 13);
-    const crownR = isWindow ? between(10, 16) : between(3.5, 6.5);
+    // A gateway's arch is a massive, evenly thick band filling the space up to the slot,
+    // over a tall, narrow opening (like a hole through a rock wall). Even thickness
+    // matters: a band thickening fast from thin feet to a fat crown folds its rings.
+    const plan = gateway ? gatewayPlan() : null;
+    const crownR = plan ? between(18, 26) : isWindow ? between(10, 16) : between(3.5, 6.5);
+    const footA = plan ? crownR * between(0.95, 1.1) : between(8, 13);
+    const footB = plan ? crownR * between(0.95, 1.1) : between(8, 13);
+    const height = plan ? plan.lowTop - 2 * crownR - sampleHeight(field, f.x, f.z) : openingHeight;
     const halfA = width / 2 + footA, halfB = width / 2 + footB;
     const ax = f.x - f.sx * halfA, az = f.z - f.sz * halfA;
     const bx = f.x + f.sx * halfB, bz = f.z + f.sz * halfB;
@@ -273,13 +330,19 @@ export function placeObstacles(
     // Sink both ends against the ground where they actually ended up (lumps and
     // wobble move them a little off the spot measured above; ridges can step there).
     for (const k of [0, points.length - 1]) points[k].y = Math.min(points[k].y, groundUnder(points[k].x, points[k].z, radii[k]));
-    addArchPart(style, onRoute, points, radii);
+    addArchPart(style, onRoute, points, radii, gateway);
 
     const footRock = (side: number, footR: number, half: number, size: number, rockHeight: number) => {
       const out = half + footR * 0.6;
-      addRock(random() < 0.5 ? 'butte' : 'column', f.x + f.sx * side * out, f.z + f.sz * side * out, footR * size, rockHeight);
+      const x = f.x + f.sx * side * out, z = f.z + f.sz * side * out;
+      return { x, z, top: addRock(random() < 0.5 ? 'butte' : 'column', x, z, footR * size, rockHeight) };
     };
-    if (isWindow) {
+    if (gateway) {
+      // Towers against both legs, past the hard stop, with a lintel across their tops.
+      const a = footRock(-1, footA, halfA, between(14, 20) / footA, towerHeight());
+      const b = footRock(1, footB, halfB, between(14, 20) / footB, towerHeight());
+      if (plan) addLintel(f, a, b, plan);
+    } else if (isWindow) {
       // Walls against both legs, up to just below the crown, so only the opening shows through.
       footRock(-1, footA, halfA, between(1.3, 1.7), (height + crownR) * between(0.85, 1));
       footRock(1, footB, halfB, between(1.3, 1.7), (height + crownR) * between(0.85, 1));
@@ -296,41 +359,35 @@ export function placeObstacles(
    */
   const addBridge = (s: number, span: number, deck: number) => {
     const f = frame(s);
-    const rockR = between(10, 16), deckR = between(4.5, 7.5);
+    const rockR = between(10, 16), deckR = between(4.5, 7.5), rise = between(3, 10);
     const half = span / 2;
     const deckY = sampleHeight(field, f.x, f.z) + deck;
     const ends = [-1, 1].map((side) => {
       const x = f.x + f.sx * side * half, z = f.z + f.sz * side * half;
-      const top = addRock(random() < 0.6 ? 'butte' : 'column', x, z, rockR, deckY + between(4, 20) - sampleHeight(field, x, z));
+      const rockHeight = deckY + between(4, 20) - sampleHeight(field, x, z);
+      const top = addRock(random() < 0.6 ? 'butte' : 'column', x, z, rockR, rockHeight);
       // The rock sinks to the lowest ground under it, so its real top can come out lower: stay inside it.
-      return { x, y: Math.min(deckY + between(-3, 3), top - 4), z };
+      return { x, y: Math.min(deckY + between(-3, 3), top - 4), z, top };
     });
-    const [a, b] = ends;
-    const rise = between(3, 10);
-    const wobble = wobbler(span * 0.06);
-    const points: ArchPart['points'] = [], radii: number[] = [];
-    for (let i = 0; i <= ARCH_SEGMENTS; i++) {
-      const t = i / ARCH_SEGMENTS;
-      const w = wobble(t);
-      points.push({
-        x: a.x + (b.x - a.x) * t + f.fx * w,
-        y: a.y + (b.y - a.y) * t + rise * Math.sin(Math.PI * t),
-        z: a.z + (b.z - a.z) * t + f.fz * w,
-      });
-      radii.push(deckR * (1 + 0.6 * (1 - Math.sin(Math.PI * t)) ** 2) * between(0.92, 1.08)); // thicker where it meets the rocks
-    }
-    addArchPart('bridge', true, points, radii);
+    addSpan(f, ends[0], ends[1], deckR, rise, 'bridge', false);
+  };
+
+  /** One or two gateways per course: the first arch placed always is, then by chance, at most two. */
+  const isGateway = () => {
+    const count = layout.arches.filter((a) => a.style === 'lintel').length;
+    return count === 0 || (count < MAX_GATEWAYS && random() < p.gatewayChance);
   };
 
   const features: Record<RouteKind, (s: number) => Feature | null> = {
     arch: (s) => {
       const f = frame(s);
+      const gateway = isGateway();
       const style = random() < p.windowChance ? 'window' : 'open';
-      const width = style === 'window' ? between(30, 55) : between(40, 90);
-      const height = style === 'window' ? between(45, 110) : between(50, 150);
-      const radius = archReach(style, width);
+      const width = gateway ? between(30, 45) : style === 'window' ? between(30, 55) : between(40, 90);
+      const height = style === 'window' ? between(45, 110) : between(50, 150); // a gateway's comes from its plan
+      const radius = archReach(gateway ? 'gateway' : style, width);
       if (!fits(f.x, f.z, radius)) return null;
-      addArch(f, width, height, style, true);
+      addArch(f, width, height, style, true, gateway);
       return { kind: 'arch', x: f.x, z: f.z, radius, routeIndex: s };
     },
     bridge: (s) => {
@@ -417,7 +474,9 @@ export function placeObstacles(
   for (let s = start; s < end; ) {
     // The same kind gets a few tries a little further on when it doesn't fit (a mesa
     // or a neighbour in the way), so big features aren't crowded out by small ones.
-    const kind = pick();
+    // No gateway by halfway round: insist on arches until one fits (it'll be the gateway).
+    const noGateway = !layout.arches.some((a) => a.style === 'lintel');
+    const kind = noGateway && s > (start + end) / 2 ? 'arch' : pick();
     let feature: Feature | null = null;
     for (let tryAt = 0; tryAt < RETRIES && !feature && s < end; tryAt++) {
       feature = features[kind](s);
@@ -427,46 +486,84 @@ export function placeObstacles(
     s += Math.round(between(p.spacingMin, p.spacingMax) / ROUTE_SPACING);
   }
 
-  // Scatter single rocks, small clusters and the odd butte over the open ground, off the route.
-  for (let t = 0; t < p.scatterTries; t++) {
-    const theta = random() * 2 * Math.PI;
-    const d = Math.sqrt(random()) * (boundaryAt(theta) - 40);
-    const x = Math.cos(theta) * d, z = Math.sin(theta) * d;
-    if (random() < p.scatterArchChance) {
-      // A small arch as scenery, turned any way: fly through it if you like.
-      const style = random() < p.windowChance ? 'window' : 'open';
-      const width = between(25, 60), height = between(30, 90);
-      const radius = archReach(style, width);
+  /** One scatter pass: rocks, clusters, buttes, towers and scenery arches at points from `where`, off the route. */
+  const scatter = (tries: number, where: () => { x: number; z: number }, mix: ScatterMix) => {
+    for (let t = 0; t < tries; t++) {
+      const { x, z } = where();
+      if (random() < p.scatterArchChance) {
+        // A small arch as scenery, turned any way: fly through it if you like.
+        const style = random() < p.windowChance ? 'window' : 'open';
+        const width = between(25, 60), height = between(30, 90);
+        const radius = archReach(style, width);
+        if (Math.hypot(x - spawn.x, z - spawn.z) < p.spawnClearance / 2 + radius) continue;
+        if (distanceToRoute(x, z) < p.routeClearance + radius) continue;
+        if (!fits(x, z, radius)) continue;
+        const a = random() * 2 * Math.PI;
+        addArch({ x, z, fx: Math.cos(a), fz: Math.sin(a), sx: Math.sin(a), sz: -Math.cos(a) }, width, height, style, false);
+        layout.features.push({ kind: 'scatter', x, z, radius, routeIndex: -1 });
+        continue;
+      }
+      const roll = random();
+      const butte = roll < mix.butteChance;
+      const tower = !butte && roll < mix.butteChance + mix.towerChance;
+      const cluster = !butte && !tower && random() < mix.clusterChance
+        ? mix.clusterMin + Math.floor(random() * (mix.clusterMax - mix.clusterMin + 1)) : 1;
+      const spread = cluster > 1 ? between(mix.spreadMin, mix.spreadMax) : 0;
+      const r = butte ? between(15, 28) : tower ? between(7, 15) : between(3, 12);
+      const radius = spread + Math.max(r, 9) * 1.3 + 4;
       if (Math.hypot(x - spawn.x, z - spawn.z) < p.spawnClearance / 2 + radius) continue;
       if (distanceToRoute(x, z) < p.routeClearance + radius) continue;
-      if (!fits(x, z, radius)) continue;
-      const a = random() * 2 * Math.PI;
-      addArch({ x, z, fx: Math.cos(a), fz: Math.sin(a), sx: Math.sin(a), sz: -Math.cos(a) }, width, height, style, false);
+      if (!fits(x, z, radius, mix.gap)) continue;
+      for (let k = 0; k < cluster; k++) {
+        const a = (k / cluster) * 2 * Math.PI + random();
+        const off = k ? spread : 0;
+        const rk = k ? between(3, 9) : r;
+        if (butte) addRock('butte', x, z, r, between(35, 110));
+        else if (tower) addRock(random() < 0.5 ? 'column' : 'hoodoo', x, z, r, towerHeight());
+        else if (k && random() < mix.towerChance / 2) addRock(random() < 0.5 ? 'column' : 'hoodoo', x + Math.cos(a) * off, z + Math.sin(a) * off, rk, towerHeight());
+        else addRock(pickShape(random), x + Math.cos(a) * off, z + Math.sin(a) * off, rk, rockHeight(30, 180));
+      }
       layout.features.push({ kind: 'scatter', x, z, radius, routeIndex: -1 });
-      continue;
     }
-    const roll = random();
-    const butte = roll < p.butteChance;
-    const tower = !butte && roll < p.butteChance + p.towerChance;
-    const cluster = !butte && !tower && random() < 0.3 ? 2 + Math.floor(random() * 3) : 1;
-    const spread = cluster > 1 ? 30 : 0;
-    const r = butte ? between(15, 28) : tower ? between(7, 15) : between(3, 12);
-    const radius = spread + r * 1.3 + 4;
-    if (Math.hypot(x - spawn.x, z - spawn.z) < p.spawnClearance / 2 + radius) continue;
-    if (distanceToRoute(x, z) < p.routeClearance + radius) continue;
-    if (!fits(x, z, radius)) continue;
-    for (let k = 0; k < cluster; k++) {
-      const a = (k / cluster) * 2 * Math.PI + random();
-      const off = k ? spread : 0;
-      const rk = k ? between(3, 9) : r;
-      if (butte) addRock('butte', x, z, r, between(35, 110));
-      else if (tower) addRock(random() < 0.5 ? 'column' : 'hoodoo', x, z, r, towerHeight());
-      else addRock(pickShape(random), x + Math.cos(a) * off, z + Math.sin(a) * off, rk, rockHeight(30, 180));
-    }
-    layout.features.push({ kind: 'scatter', x, z, radius, routeIndex: -1 });
-  }
+  };
+
+  // The center (inside the loop) first, so it gets its pick of the ground: dense, with
+  // many towers, for anyone cutting across instead of following the riverbed.
+  // Route samples are evenly spaced in angle, so the route's radius at θ is a lookup.
+  const routeRadiusAt = (theta: number) => {
+    const q = route[((Math.round((theta / (2 * Math.PI)) * n) % n) + n) % n];
+    return Math.hypot(q.x, q.z);
+  };
+  scatter(p.centerTries, () => {
+    const theta = random() * 2 * Math.PI;
+    const d = Math.sqrt(random()) * routeRadiusAt(theta);
+    return { x: Math.cos(theta) * d, z: Math.sin(theta) * d };
+  }, p.centerMix);
+
+  // Then single rocks, small clusters and the odd butte anywhere on the open ground.
+  scatter(p.scatterTries, () => {
+    const theta = random() * 2 * Math.PI;
+    const d = Math.sqrt(random()) * (boundaryAt(theta) - 40);
+    return { x: Math.cos(theta) * d, z: Math.sin(theta) * d };
+  }, { towerChance: p.towerChance, butteChance: p.butteChance, clusterChance: 0.3, clusterMin: 2, clusterMax: 4, spreadMin: 30, spreadMax: 30, gap: FEATURE_GAP });
 
   return layout;
+}
+
+/** What a scatter pass places: chances per attempt, and cluster size and spread. */
+export interface ScatterMix {
+  /** Towers (past the ceiling's hard stop); in clusters, half this is the chance per extra rock. */
+  towerChance: number;
+  butteChance: number;
+  /** Chance that an ordinary rock comes with neighbours, and how many rocks in all. */
+  clusterChance: number;
+  clusterMin: number;
+  clusterMax: number;
+  /** How far the neighbours stand from the first rock. */
+  spreadMin: number;
+  spreadMax: number;
+  /** Free ground kept between this pass's features and everything else. */
+  gap: number;
 }
 
 /** A point with a forward direction (fx, fz) and the side direction to its left (sx, sz), unit length. */
@@ -483,7 +580,8 @@ interface Frame {
  * How far an arch's parts can reach from its center, for spacing: half the opening,
  * the widest foot, and the foot rocks (pushed out 0.6 foot radii, widest profile 1.3).
  */
-function archReach(style: 'open' | 'window', width: number): number {
+function archReach(style: 'open' | 'window' | 'gateway', width: number): number {
+  if (style === 'gateway') return width / 2 + 26 * 1.1 * 1.6 + 20 * 1.3 + 4; // thick feet (crown-sized), towers r ≤ 20
   const foot = 13, rock = style === 'window' ? 1.7 : 1.4; // largest foot radius, largest foot-rock size
   return width / 2 + foot * 1.6 + foot * rock * 1.3 + 4;
 }

@@ -29,7 +29,7 @@ export interface MesaParams {
   /** Mesas next to the route, per course (random count in range). */
   routeMin: number;
   routeMax: number;
-  /** Mesas out on the open ground. */
+  /** Mesas in the center, inside the route's loop (as many as fit, up to this). */
   open: number;
   radiusMin: number;
   radiusMax: number;
@@ -45,7 +45,7 @@ export interface MesaParams {
 export const DEFAULT_MESA_PARAMS: MesaParams = {
   routeMin: 4,
   routeMax: 7,
-  open: 2,
+  open: 4,
   radiusMin: 25,
   radiusMax: 55,
   heightMin: 80,
@@ -125,10 +125,15 @@ export function placeMesas(
     if (fits(x, z, reach, routeClearance)) mesas.push(make(x, z, radius, true));
   }
 
-  // A few out on the open ground.
-  for (let tries = 0, placed = 0; tries < 200 && placed < p.open; tries++) {
+  // A few in the center, inside the route's loop: cover for anyone cutting across.
+  // Route samples are evenly spaced in angle, so the route's radius at θ is a lookup.
+  const routeRadiusAt = (theta: number) => {
+    const q = route[((Math.round((theta / (2 * Math.PI)) * n) % n) + n) % n];
+    return Math.hypot(q.x, q.z);
+  };
+  for (let tries = 0, placed = 0; tries < 300 && placed < p.open; tries++) {
     const theta = random() * 2 * Math.PI;
-    const d = Math.sqrt(random()) * boundaryAt(theta);
+    const d = Math.sqrt(random()) * routeRadiusAt(theta);
     const x = Math.cos(theta) * d, z = Math.sin(theta) * d;
     const radius = between(p.radiusMin, p.radiusMax);
     const reach = radius * (1 + LUMPS);

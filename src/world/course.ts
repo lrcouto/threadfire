@@ -169,7 +169,7 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
   const len = Math.hypot(b.x - a.x, b.z - a.z);
   return {
     seed,
-    params: { ...p, mesas: { ...p.mesas }, obstacles: { ...p.obstacles, weights: { ...p.obstacles.weights } } },
+    params: { ...p, mesas: { ...p.mesas }, obstacles: { ...p.obstacles, weights: { ...p.obstacles.weights }, centerMix: { ...p.obstacles.centerMix } } },
     field,
     route,
     mesas,

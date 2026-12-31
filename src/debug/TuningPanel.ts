@@ -23,6 +23,15 @@ export interface Tunables {
   routeLine?: THREE.Object3D;
   /** Fog closing in near the ceiling, when the course is loaded. */
   haze?: AltitudeHaze;
+  lights: { sky: THREE.HemisphereLight; sun: THREE.DirectionalLight };
+}
+
+/** A hex-string view of a THREE.Color for lil-gui's picker (THREE.Color holds linear values). */
+function hexProxy(color: THREE.Color) {
+  return {
+    get hex() { return `#${color.getHexString()}`; },
+    set hex(v: string) { color.set(v); },
+  };
 }
 
 /** Key that shows/hides the panel: the one left of 1 (`). */
@@ -89,21 +98,20 @@ export class TuningPanel {
       const haze = this.gui.addFolder('Ceiling haze');
       const h = t.haze.params;
       haze.add(h, 'enabled').name('haze on');
-      // THREE.Color keeps linear values; the pickers work in sRGB hex, so go through getHexString/set.
-      const haze3 = t.haze;
-      const colors = {
-        get sky() { return `#${haze3.clearColor.getHexString()}`; },
-        set sky(v: string) { haze3.clearColor.set(v); },
-        get haze() { return `#${haze3.hazeColor.getHexString()}`; },
-        set haze(v: string) { haze3.hazeColor.set(v); },
-      };
-      haze.addColor(colors, 'sky').name('sky / clear fog color');
-      haze.addColor(colors, 'haze').name('haze color');
+      haze.addColor(hexProxy(t.haze.clearColor), 'hex').name('sky / clear fog color');
+      haze.addColor(hexProxy(t.haze.hazeColor), 'hex').name('haze color');
       haze.add(h, 'start', 0, 250, 5).name('starts at altitude');
       haze.add(h, 'full', 0, 250, 5).name('thickest at altitude');
       haze.add(h, 'hazeNear', 0, 300, 5).name('fog near when thick');
       haze.add(h, 'hazeFar', 50, 1500, 10).name('fog far when thick');
     }
+
+    const light = this.gui.addFolder('Lighting');
+    light.add(t.lights.sky, 'intensity', 0, 4, 0.05).name('sky light');
+    light.addColor(hexProxy(t.lights.sky.color), 'hex').name('sky light color (from above)');
+    light.addColor(hexProxy(t.lights.sky.groundColor), 'hex').name('ground bounce color (from below)');
+    light.add(t.lights.sun, 'intensity', 0, 6, 0.05).name('sun');
+    light.addColor(hexProxy(t.lights.sun.color), 'hex').name('sun color');
 
     const pad = this.gui.addFolder('Gamepad');
     pad.add(t.gamepad, 'deadzone', 0, 0.5, 0.01).name('stick deadzone');

@@ -57,6 +57,8 @@ export class Game {
   private readonly bolts: BoltLauncher;
   private readonly dashEffects: DashEffects;
   private readonly hud: ActionsHud;
+  private readonly skyLight = new THREE.HemisphereLight(0xbcd7f2, 0xb08a64, 1.2);
+  private readonly sun = new THREE.DirectionalLight(0xfff4e2, 2);
   /** Course only: fog closes in near the ceiling. */
   private readonly haze?: AltitudeHaze;
 
@@ -123,6 +125,7 @@ export class Game {
       gamepad: this.gamepad,
       routeLine,
       haze: this.haze,
+      lights: { sky: this.skyLight, sun: this.sun },
     });
     this.crosshair = document.createElement('div');
     this.crosshair.className = 'crosshair';
@@ -208,11 +211,13 @@ export class Game {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   };
 
+  /**
+   * Midday light: a hemisphere light (blue from the sky above, warm bounce from the
+   * sand below) instead of flat ambient, plus the sun.
+   */
   private addLights(): void {
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.4));
-    const sun = new THREE.DirectionalLight(0xffffff, 2);
-    sun.position.set(3, 4, 5);
-    this.scene.add(sun);
+    this.scene.add(this.skyLight, this.sun);
+    this.sun.position.set(3, 4, 5);
   }
 
   private addDebugHelpers(): void {

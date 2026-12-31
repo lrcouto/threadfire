@@ -85,7 +85,9 @@ describe('obstacle layout', () => {
       const mid = a.points[Math.floor(a.points.length / 2)];
       const ground = sampleHeight(field, mid.x, mid.z);
       expect(mid.y - a.radii[Math.floor(a.points.length / 2)] - ground).toBeGreaterThan(a.onRoute ? 40 : 20);
-      if (a.onRoute) expect(distanceToRoute(route, mid.x, mid.z)).toBeLessThan(25);
+      // Midway between the ends: the band's middle point can sit off center (crown skew, thick band).
+      const cx = (first.x + last.x) / 2, cz = (first.z + last.z) / 2;
+      if (a.onRoute) expect(distanceToRoute(route, cx, cz)).toBeLessThan(25);
       else expect(distanceToRoute(route, mid.x, mid.z)).toBeGreaterThan(P.obstacles.routeClearance);
     }
   });
@@ -107,7 +109,64 @@ describe('obstacle layout', () => {
   it('makes every arch style, on and off the route', () => {
     const arches = SEEDS.flatMap((s) => generateCourse(s).obstacles.arches);
     const kinds = new Set(arches.map((a) => `${a.style} ${a.onRoute ? 'route' : 'scenery'}`));
-    expect([...kinds].sort()).toEqual(['bridge route', 'open route', 'open scenery', 'window route', 'window scenery']);
+    expect([...kinds].sort()).toEqual(['bridge route', 'lintel route', 'open route', 'open scenery', 'window route', 'window scenery']);
+  });
+
+  it.each(SEEDS)('seed %i: one or two gateways per course', (seed) => {
+    const lintels = generateCourse(seed).obstacles.arches.filter((a) => a.style === 'lintel').length;
+    expect(lintels).toBeGreaterThanOrEqual(1);
+    expect(lintels).toBeLessThanOrEqual(2);
+  });
+
+  it('gateways are arches (bridges stay plain), a lintel over each', () => {
+    const all = SEEDS.flatMap((s) => generateCourse(s).obstacles.arches);
+    const lower = all.filter((a) => a.gateway && a.style !== 'lintel');
+    expect(lower.every((a) => a.style === 'open' || a.style === 'window')).toBe(true);
+    expect(all.filter((a) => a.style === 'lintel').length).toBe(lower.length);
+  });
+
+  it.each(SEEDS)('seed %i: a gateway can\'t be flown over, but both its holes can be flown through', (seed) => {
+    const course = generateCourse(seed);
+    const { colliders } = createObstacles(course.obstacles);
+    const c = new THREE.Vector3(), n = new THREE.Vector3();
+    const hits = () => colliders.some((col) => col.resolveSphere(c, 2, n) > 0);
+    const { arches } = course.obstacles;
+    for (const lintel of arches.filter((a) => a.style === 'lintel')) {
+      const k = Math.floor(lintel.points.length / 2), mid = lintel.points[k];
+      // Its gateway's lower part: the gateway arch or bridge nearest the lintel's middle.
+      const below = arches
+        .filter((a) => a.gateway && a.style !== 'lintel')
+        .reduce((best, a) => {
+          const m = a.points[Math.floor(a.points.length / 2)], d = Math.hypot(m.x - mid.x, m.z - mid.z);
+          return d < best.d ? { a, d } : best;
+        }, { a: arches[0], d: Infinity }).a;
+      const lowMid = below.points[Math.floor(below.points.length / 2)];
+      const lowTop = Math.max(...below.points.slice(4, 13).map((p, i) => p.y + below.radii[i + 4]));
+      // At the hard stop, right over the middle: blocked.
+      c.set(mid.x, course.ceiling + 20 - 1, mid.z);
+      expect(hits()).toBe(true);
+      // Square to the line between the lintel's ends: the way through.
+      const first = lintel.points[0], last = lintel.points[lintel.points.length - 1];
+      const len = Math.hypot(last.x - first.x, last.z - first.z);
+      const fx = -(last.z - first.z) / len, fz = (last.x - first.x) / len;
+      const sweep = (x: number, y: number, z: number) => {
+        for (let d = -40; d <= 40; d += 2) {
+          c.set(x + fx * d, y, z + fz * d);
+          expect(hits()).toBe(false);
+        }
+      };
+      // The high slot: between the lower part's top and the lintel's underside. Narrow, but open.
+      const slot = mid.y - lintel.radii[k] - lowTop;
+      expect(slot).toBeGreaterThan(35);
+      expect(slot).toBeLessThan(75);
+      sweep(mid.x, (lowTop + mid.y - lintel.radii[k]) / 2, mid.z);
+      // The low hole: midway between the lower part's feet (the band's middle point can sit
+      // off center: crown skew, thick band), a third of the way up to its underside.
+      const lf = below.points[0], ll = below.points[below.points.length - 1];
+      const hx = (lf.x + ll.x) / 2, hz = (lf.z + ll.z) / 2;
+      const ground = sampleHeight(course.field, hx, hz);
+      sweep(hx, ground + (lowMid.y - below.radii[Math.floor(below.points.length / 2)] - ground) / 3, hz);
+    }
   });
 
   it('arch feet differ in thickness', () => {
@@ -138,6 +197,35 @@ describe('obstacle layout', () => {
         for (const col of colliders) expect(col.resolveSphere(c, 2, n)).toBeLessThanOrEqual(0);
       }
     }
+  });
+
+  it.each(SEEDS)('seed %i: the center (inside the loop) is much more crowded than the ground outside it', (seed) => {
+    const { obstacles, route, mesas, ceiling } = generateCourse(seed);
+    const n = route.length;
+    // Route samples are evenly spaced in angle: radius by direction is a lookup.
+    const routeR = (theta: number) => {
+      const q = route[((Math.round((theta / (2 * Math.PI)) * n) % n) + n) % n];
+      return Math.hypot(q.x, q.z);
+    };
+    // Areas, by summing thin wedges: inside the loop, and between it and the cliffs' foot.
+    let inArea = 0, outArea = 0;
+    for (let s = 0; s < n; s++) {
+      const r = routeR((s / n) * 2 * Math.PI), b = r + P.boundaryMargin;
+      inArea += (r * r * Math.PI) / n;
+      outArea += ((b * b - r * r) * Math.PI) / n;
+    }
+    let inside = 0, outside = 0, towersInside = 0;
+    for (const rock of obstacles.rocks) {
+      if (distanceToRoute(route, rock.x, rock.z) < P.washWidth + 20) continue; // route features: neither
+      const isIn = Math.hypot(rock.x, rock.z) < routeR(Math.atan2(rock.z, rock.x));
+      if (isIn) inside++;
+      else outside++;
+      if (isIn && rock.baseY + rock.height > ceiling + 20) towersInside++;
+    }
+    expect(inside / inArea).toBeGreaterThan(2 * (outside / outArea));
+    expect(towersInside).toBeGreaterThanOrEqual(3);
+    // Center mesas too.
+    expect(mesas.filter((m) => !m.onRoute).every((m) => Math.hypot(m.x, m.z) < routeR(Math.atan2(m.z, m.x)))).toBe(true);
   });
 
   it('uses every rock shape', () => {
