@@ -36,8 +36,15 @@ export interface FlightParams {
   /** How strongly a bump turns the nose away from the surface. 0 = slide along it. */
   bumpBounce: number;
 
-  /** Temporary floor until real collision (M2). */
+  /** Hard floor: the dragon can't go below this height. Off (-Infinity) where terrain collision exists. */
   minAltitude: number;
+
+  /** Height where the soft ceiling starts pushing the nose down. Infinity = no ceiling. Set by the world. */
+  ceiling: number;
+  /** How far above the ceiling the push reaches full strength; also where the hard stop is. */
+  ceilingSoftness: number;
+  /** Nose-down turn rate (rad/s) at full push. */
+  ceilingPush: number;
 }
 
 // Tuned by hand in the tuning panel, 2026-12-29.
@@ -61,6 +68,10 @@ export const DEFAULT_FLIGHT_PARAMS: FlightParams = {
   bumpBounce: 0.3,
 
   minAltitude: 1,
+
+  ceiling: Infinity,
+  ceilingSoftness: 20,
+  ceilingPush: 2.5,
 };
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
@@ -97,6 +108,7 @@ export class FlightModel {
   private readonly targetRates = new THREE.Vector3();
   private readonly turn = new THREE.Quaternion();
   private readonly deflected = new THREE.Vector3();
+  private readonly ceilingAxis = new THREE.Vector3();
 
   constructor(params: FlightParams = DEFAULT_FLIGHT_PARAMS) {
     this.params = { ...params };
@@ -149,6 +161,20 @@ export class FlightModel {
     const headingChange = -Math.sin(this.bank) * p.bankTurnRate * horizontal * airspeedFactor * dt;
     obj.quaternion.premultiply(this.turn.setFromAxisAngle(WORLD_UP, headingChange));
 
+    // 4b. Soft ceiling: above it, turn the nose down about a horizontal axis (works at any
+    // bank), harder the higher you are. Stops once the nose points well downward.
+    const over = obj.position.y - p.ceiling;
+    if (over > 0) {
+      this.readAxes(obj);
+      if (this.forward.y > -0.5) {
+        this.ceilingAxis.crossVectors(this.forward, WORLD_UP);
+        if (this.ceilingAxis.lengthSq() < 0.01) this.ceilingAxis.copy(this.right); // nose straight up
+        this.ceilingAxis.normalize();
+        const push = p.ceilingPush * Math.min(over / p.ceilingSoftness, 1);
+        obj.quaternion.premultiply(this.turn.setFromAxisAngle(this.ceilingAxis, -push * dt));
+      }
+    }
+
     this.readAxes(obj);
 
     // 5. Speed eases toward cruise/boost/brake; diving adds speed, climbing costs it.
@@ -171,11 +197,16 @@ export class FlightModel {
     // 6. Velocity follows the nose with some grip, so hard turns drift a little.
     this.velocity.lerp(this.forward.multiplyScalar(this.speed), smoothing(p.grip, dt));
 
-    // 7. Move. Temporary floor until canyon collision exists.
+    // 7. Move. Hard floor (where there's no terrain collision) and hard ceiling stop.
     obj.position.addScaledVector(this.velocity, dt);
     if (obj.position.y < p.minAltitude) {
       obj.position.y = p.minAltitude;
       this.velocity.y = Math.max(0, this.velocity.y);
+    }
+    const hardCeiling = p.ceiling + p.ceilingSoftness;
+    if (obj.position.y > hardCeiling) {
+      obj.position.y = hardCeiling;
+      this.velocity.y = Math.min(0, this.velocity.y);
     }
   }
 

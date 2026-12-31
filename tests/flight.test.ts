@@ -113,3 +113,29 @@ describe('FlightModel hover', () => {
     expect(fm.speed).toBeGreaterThan(50);
   });
 });
+
+describe('FlightModel soft ceiling', () => {
+  it('turns a climbing dragon back down and never lets it past the hard stop', () => {
+    const { fm, obj } = launch(100);
+    fm.params.ceiling = 150;
+    let highest = 0;
+    for (let i = 0; i < 6 * 60; i++) { fly(fm, obj, 1 / 60, { pitch: 1, throttle: 1 }); highest = Math.max(highest, obj.position.y); }
+    expect(highest).toBeLessThanOrEqual(150 + fm.params.ceilingSoftness + 1e-6);
+  });
+
+  it('does nothing below the ceiling', () => {
+    const a = launch(100), b = launch(100);
+    b.fm.params.ceiling = 500;
+    fly(a.fm, a.obj, 1, { pitch: 1 });
+    fly(b.fm, b.obj, 1, { pitch: 1 });
+    expect(b.obj.position.distanceTo(a.obj.position)).toBeLessThan(1e-9);
+  });
+
+  it('noses a level dragon above the ceiling downward, even banked', () => {
+    const { fm, obj } = launch(165);
+    fm.params.ceiling = 150;
+    obj.rotateZ(-1); // banked right ~57°
+    fly(fm, obj, 0.5, { roll: 0 });
+    expect(forwardOf(obj).y).toBeLessThan(-0.1);
+  });
+});

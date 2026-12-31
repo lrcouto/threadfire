@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { AimCamera } from '../camera/AimCamera';
 import { BoltLauncher } from '../combat/BoltLauncher';
 import { RamDash } from '../combat/RamDash';
+import { AltitudeHaze } from '../effects/AltitudeHaze';
 import { DashEffects } from '../effects/DashEffects';
 import { ActionsHud } from '../debug/ActionsHud';
 import { TuningPanel } from '../debug/TuningPanel';
@@ -13,7 +14,19 @@ import { GamepadInput } from '../input/GamepadInput';
 import { KeyboardInput } from '../input/KeyboardInput';
 import { MouseInput } from '../input/MouseInput';
 import type { Collider } from '../world/colliders';
+import { HeightFieldCollider } from '../world/colliders';
+import { type Course, generateCourse, sampleHeight } from '../world/course';
+import { createObstacles } from '../world/obstacleMeshes';
+import { createTerrainMesh } from '../world/terrainMesh';
 import { createTestArena } from '../world/testArena';
+
+/** Fixed for now; seeds in the URL and a "new course" button come later in M2. */
+const COURSE_SEED = 1;
+
+/** Midday sky; also the fog color in clear air, so distant land fades into blue. */
+const SKY_COLOR = 0x6fa8dc;
+/** Pale blue haze near the ceiling: the atmosphere tone over the land seen from high up. */
+const HAZE_COLOR = 0x9bafc1;
 
 /** Distance along the line of sight where the head's aim and the crosshair meet. */
 const AIM_RANGE = 150;
@@ -44,6 +57,10 @@ export class Game {
   private readonly bolts: BoltLauncher;
   private readonly dashEffects: DashEffects;
   private readonly hud: ActionsHud;
+  private readonly skyLight = new THREE.HemisphereLight(0xbcd7f2, 0xb08a64, 1.2);
+  private readonly sun = new THREE.DirectionalLight(0xfff4e2, 2);
+  /** Course only: fog closes in near the ceiling. */
+  private readonly haze?: AltitudeHaze;
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -53,17 +70,38 @@ export class Game {
 
     this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 3000);
 
-    const sky = 0x202025;
+    const sky = SKY_COLOR;
     this.scene.background = new THREE.Color(sky);
     // Fog fades distant things into the sky color: depth cue, and very PS1/N64.
-    this.scene.fog = new THREE.Fog(sky, 300, 1500);
+    const fog = new THREE.Fog(sky, 300, 1500);
+    this.scene.fog = fog;
     this.addLights();
-    const arena = createTestArena();
-    this.scene.add(arena.root);
-    this.colliders = arena.colliders;
-    this.addDebugHelpers();
+    // World: the procedural course, or the M1 pillar arena with ?arena=test.
+    let spawnYaw = 0;
+    let routeLine: THREE.Line | undefined;
+    if (new URLSearchParams(window.location.search).get('arena') === 'test') {
+      const arena = createTestArena();
+      this.scene.add(arena.root);
+      this.colliders = arena.colliders;
+      this.addDebugHelpers();
+      this.dragon.root.position.set(0, 20, 0);
+    } else {
+      const course = generateCourse(COURSE_SEED);
+      this.scene.add(createTerrainMesh(course.field, course.seed, course.params.cliffHeight * 0.5));
+      const obstacles = createObstacles(course.obstacles);
+      this.scene.add(obstacles.root);
+      this.colliders = [new HeightFieldCollider(course.field), ...obstacles.colliders];
+      routeLine = createRouteLine(course);
+      this.scene.add(routeLine);
+      this.flight.params.minAltitude = -Infinity; // the terrain collides now
+      this.flight.params.ceiling = course.ceiling;
+      this.haze = new AltitudeHaze(this.scene, fog, HAZE_COLOR, { full: course.ceiling });
+      const { spawn } = course;
+      this.dragon.root.position.set(spawn.x, spawn.y, spawn.z);
+      spawnYaw = Math.atan2(-spawn.dirX, -spawn.dirZ); // forward is -Z
+      this.dragon.root.rotation.y = spawnYaw;
+    }
 
-    this.dragon.root.position.set(0, 20, 0);
     this.dragon.root.add(new THREE.AxesHelper(1.5)); // child, so it shows the dragon's local axes
     this.dragon.head.add(breathLine()); // debug: where the head points
     this.bolts = new BoltLauncher(this.scene);
@@ -71,6 +109,7 @@ export class Game {
     this.flight.launch(this.dragon.root);
 
     this.aimCamera = new AimCamera(this.camera, this.renderer.domElement);
+    this.aimCamera.yaw = spawnYaw; // start looking where the dragon faces
     this.input = new CombinedInput([this.keyboard, new MouseInput(this.renderer.domElement), this.gamepad]);
 
     this.dashEffects = new DashEffects(this.camera, container);
@@ -84,6 +123,9 @@ export class Game {
       bolts: this.bolts,
       dashEffects: this.dashEffects,
       gamepad: this.gamepad,
+      routeLine,
+      haze: this.haze,
+      lights: { sky: this.skyLight, sun: this.sun },
     });
     this.crosshair = document.createElement('div');
     this.crosshair.className = 'crosshair';
@@ -117,6 +159,7 @@ export class Game {
     this.flight.update(dt, a, d);
     this.collide();
     this.aimCamera.update(d.position); // after the dragon moved, so the camera doesn't lag a frame
+    this.haze?.update(this.camera.position.y);
     this.dashEffects.update(dt, this.flight.dashing);
 
     // The head aims at a point far along the camera's line of sight, so the breath line
@@ -168,11 +211,13 @@ export class Game {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   };
 
+  /**
+   * Midday light: a hemisphere light (blue from the sky above, warm bounce from the
+   * sand below) instead of flat ambient, plus the sun.
+   */
   private addLights(): void {
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.4));
-    const sun = new THREE.DirectionalLight(0xffffff, 2);
-    sun.position.set(3, 4, 5);
-    this.scene.add(sun);
+    this.scene.add(this.skyLight, this.sun);
+    this.sun.position.set(3, 4, 5);
   }
 
   private addDebugHelpers(): void {
@@ -191,4 +236,14 @@ function breathLine(): THREE.Line {
     new THREE.Vector3(0, -0.05, -AIM_RANGE),
   ]);
   return new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: 0xffd060 }));
+}
+
+/** Debug: the course route as a line a little above the ground. Hidden until toggled in the panel. */
+function createRouteLine(course: Course): THREE.Line {
+  const points = [...course.route, course.route[0]].map(
+    (p) => new THREE.Vector3(p.x, sampleHeight(course.field, p.x, p.z) + 3, p.z),
+  );
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color: 0x40e0ff }));
+  line.visible = false;
+  return line;
 }

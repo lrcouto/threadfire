@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { AimCamera } from '../camera/AimCamera';
 import type { BoltLauncher } from '../combat/BoltLauncher';
 import type { RamDash } from '../combat/RamDash';
+import type { AltitudeHaze } from '../effects/AltitudeHaze';
 import type { DashEffects } from '../effects/DashEffects';
 import type { GamepadInput } from '../input/GamepadInput';
 import type { HeadAim } from '../entities/HeadAim';
@@ -18,6 +19,19 @@ export interface Tunables {
   bolts: BoltLauncher;
   dashEffects: DashEffects;
   gamepad: GamepadInput;
+  /** Debug line along the course route, when the course is loaded. */
+  routeLine?: THREE.Object3D;
+  /** Fog closing in near the ceiling, when the course is loaded. */
+  haze?: AltitudeHaze;
+  lights: { sky: THREE.HemisphereLight; sun: THREE.DirectionalLight };
+}
+
+/** A hex-string view of a THREE.Color for lil-gui's picker (THREE.Color holds linear values). */
+function hexProxy(color: THREE.Color) {
+  return {
+    get hex() { return `#${color.getHexString()}`; },
+    set hex(v: string) { color.set(v); },
+  };
 }
 
 /** Key that shows/hides the panel: the one left of 1 (`). */
@@ -71,8 +85,33 @@ export class TuningPanel {
     const controls = this.gui.addFolder('Controls & camera');
     controls.add(t.keyboard, 'rampPerSecond', 1, 30, 0.5).name('key ramp (1/s)');
     controls.add(t.camera, 'sensitivity', 0.0005, 0.01, 0.0001).name('mouse sensitivity');
+    controls.add(t.camera, 'wheelZoom').name('mouse wheel zoom');
     controls.add(t.camera, 'distance', t.camera.minDistance, t.camera.maxDistance, 0.5).name('camera distance').listen();
     controls.add(t.camera, 'height', 0, 10, 0.1).name('camera height');
+
+    if (t.routeLine) {
+      const course = this.gui.addFolder('Course');
+      course.add(t.routeLine, 'visible').name('show route');
+    }
+
+    if (t.haze) {
+      const haze = this.gui.addFolder('Ceiling haze');
+      const h = t.haze.params;
+      haze.add(h, 'enabled').name('haze on');
+      haze.addColor(hexProxy(t.haze.clearColor), 'hex').name('sky / clear fog color');
+      haze.addColor(hexProxy(t.haze.hazeColor), 'hex').name('haze color');
+      haze.add(h, 'start', 0, 250, 5).name('starts at altitude');
+      haze.add(h, 'full', 0, 250, 5).name('thickest at altitude');
+      haze.add(h, 'hazeNear', 0, 300, 5).name('fog near when thick');
+      haze.add(h, 'hazeFar', 50, 1500, 10).name('fog far when thick');
+    }
+
+    const light = this.gui.addFolder('Lighting');
+    light.add(t.lights.sky, 'intensity', 0, 4, 0.05).name('sky light');
+    light.addColor(hexProxy(t.lights.sky.color), 'hex').name('sky light color (from above)');
+    light.addColor(hexProxy(t.lights.sky.groundColor), 'hex').name('ground bounce color (from below)');
+    light.add(t.lights.sun, 'intensity', 0, 6, 0.05).name('sun');
+    light.addColor(hexProxy(t.lights.sun.color), 'hex').name('sun color');
 
     const pad = this.gui.addFolder('Gamepad');
     pad.add(t.gamepad, 'deadzone', 0, 0.5, 0.01).name('stick deadzone');
