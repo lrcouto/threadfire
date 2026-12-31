@@ -14,7 +14,7 @@ describe('obstacle layout', () => {
 
   it('uses every kind of feature across seeds', () => {
     const kinds = new Set(SEEDS.flatMap((s) => generateCourse(s).obstacles.features.map((f) => f.kind)));
-    expect([...kinds].sort()).toEqual(['arch', 'bridge', 'forest', 'gate', 'gateRun', 'mesa', 'scatter', 'weave']);
+    expect([...kinds].sort()).toEqual(['arch', 'bridge', 'forest', 'gate', 'gateRun', 'mesa', 'scatter', 'sidePass', 'weave']);
   });
 
   it.each(SEEDS)('seed %i: features never overlap', (seed) => {
@@ -22,6 +22,7 @@ describe('obstacle layout', () => {
     for (let a = 0; a < features.length; a++)
       for (let b = a + 1; b < features.length; b++) {
         const fa = features[a], fb = features[b];
+        if (fa.kind === 'sidePass' && fb.kind === 'sidePass') continue; // the pass's own chain of circles
         expect(Math.hypot(fa.x - fb.x, fa.z - fb.z)).toBeGreaterThan(fa.radius + fb.radius);
       }
   });
@@ -109,7 +110,7 @@ describe('obstacle layout', () => {
   it('makes every arch style, on and off the route', () => {
     const arches = SEEDS.flatMap((s) => generateCourse(s).obstacles.arches);
     const kinds = new Set(arches.map((a) => `${a.style} ${a.onRoute ? 'route' : 'scenery'}`));
-    expect([...kinds].sort()).toEqual(['bridge route', 'lintel route', 'open route', 'open scenery', 'window route', 'window scenery']);
+    expect([...kinds].sort()).toEqual(['bridge route', 'lintel route', 'open route', 'open scenery', 'roof scenery', 'window route', 'window scenery']);
   });
 
   it.each(SEEDS)('seed %i: one or two gateways per course', (seed) => {

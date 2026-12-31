@@ -70,6 +70,8 @@ export function placeMesas(
   /** Keep this much ground free beside the route (the riverbed). */
   routeClearance: number,
   p: MesaParams = DEFAULT_MESA_PARAMS,
+  /** Ground already taken (the side pass): mesas keep off it. */
+  blocked: { x: number; z: number; radius: number }[] = [],
 ): Mesa[] {
   const random = mulberry32(seed + 200);
   const between = (lo: number, hi: number) => lo + random() * (hi - lo);
@@ -95,6 +97,7 @@ export function placeMesas(
     if (Math.hypot(x, z) + reach > boundaryAt(theta) - 30) return false; // well inside the cliffs
     if (Math.hypot(x - spawn.x, z - spawn.z) < reach + SPAWN_CLEAR) return false;
     if (mesas.some((m) => Math.hypot(m.x - x, m.z - z) < m.reach + reach + GAP)) return false;
+    if (blocked.some((b) => Math.hypot(b.x - x, b.z - z) < b.radius + reach + GAP)) return false;
     // Exact check against the route (the polar estimate is only rough).
     for (let s = 0; s < n; s += 2) if (Math.hypot(route[s].x - x, route[s].z - z) < reach + minRouteGap) return false;
     return true;

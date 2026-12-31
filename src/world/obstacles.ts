@@ -37,7 +37,7 @@ export interface RockPart {
  * radius at each point. Round in cross-section; the mesh adds jagged facets.
  */
 export interface ArchPart {
-  /** `open`: a band with its feet on the ground; `window`: a thick band walled in by rocks, like a hole through a rock wall; `bridge`: a band between two rock tops; `lintel`: a gateway's top band, at the ceiling's hard stop. */
+  /** `open`: a band with its feet on the ground; `window`: a thick band walled in by rocks, like a hole through a rock wall; `bridge`: a band between two rock tops; `lintel`: a gateway's top band, at the ceiling's hard stop; `roof`: one of the crosswise bands roofing the side pass's tunnel. */
   style: ArchStyle;
   /** Part of a gateway: towers past the hard stop either side, a lintel on top, so you can't fly over. */
   gateway: boolean;
@@ -49,7 +49,7 @@ export interface ArchPart {
   seed: number;
 }
 
-export type ArchStyle = 'open' | 'window' | 'bridge' | 'lintel';
+export type ArchStyle = 'open' | 'window' | 'bridge' | 'lintel' | 'roof';
 
 /** Box with its center at (x, y, z), turned by `yaw` about the vertical axis. */
 export interface BoxPart {
@@ -62,9 +62,9 @@ export interface BoxPart {
   sizeZ: number;
 }
 
-export type FeatureKind = 'gate' | 'gateRun' | 'weave' | 'forest' | 'arch' | 'bridge' | 'scatter' | 'mesa';
+export type FeatureKind = 'gate' | 'gateRun' | 'weave' | 'forest' | 'arch' | 'bridge' | 'scatter' | 'mesa' | 'sidePass';
 /** Feature kinds picked by weight while walking the route. */
-type RouteKind = Exclude<FeatureKind, 'scatter' | 'mesa'>;
+type RouteKind = Exclude<FeatureKind, 'scatter' | 'mesa' | 'sidePass'>;
 
 /** One placed obstacle, for spacing checks, debugging and tests. */
 export interface Feature {
@@ -116,7 +116,7 @@ export interface ObstacleParams {
 export const DEFAULT_OBSTACLE_PARAMS: ObstacleParams = {
   spacingMin: 90,
   spacingMax: 170,
-  weights: { gate: 2, gateRun: 1.5, weave: 1.5, forest: 3, arch: 3, bridge: 1.5 },
+  weights: { gate: 2, gateRun: 1.5, weave: 1.5, forest: 3, arch: 3, bridge: 3 },
   scatterTries: 250,
   routeClearance: 40,
   spawnClearance: 150,
@@ -126,7 +126,7 @@ export const DEFAULT_OBSTACLE_PARAMS: ObstacleParams = {
   scatterArchChance: 0.12,
   gatewayChance: 0.25,
   centerTries: 900,
-  centerMix: { towerChance: 0.2, butteChance: 0.1, clusterChance: 0.6, clusterMin: 3, clusterMax: 6, spreadMin: 18, spreadMax: 30, gap: 8 },
+  centerMix: { towerChance: 0.18, butteChance: 0.1, clusterChance: 0.6, clusterMin: 3, clusterMax: 6, spreadMin: 18, spreadMax: 30, gap: 8 },
 };
 
 const ROUTE_SPACING = 4; // must match course.ts
@@ -148,7 +148,7 @@ export function placeObstacles(
   /** Soft ceiling height: towers are made to reach past its hard stop. */
   ceiling: number,
   params: ObstacleParams = DEFAULT_OBSTACLE_PARAMS,
-  /** Ground already taken (mesas): kept free, and listed first in `features`. */
+  /** Ground already taken (mesas, the side pass): kept free, and listed first in `features`. */
   reserved: Feature[] = [],
 ): ObstacleLayout {
   const p = params;
@@ -303,10 +303,25 @@ export function placeObstacles(
     const wobble = wobbler(height * (isWindow ? 0.06 : 0.12));
     // The curve is the edge of the opening (u across, v up), from one foot's inner
     // side to the other's. The band's center line sits one band radius outside it,
-    // so the band's inner surface follows the opening and can't fold over itself
-    // however sharp the crown or thick the band.
+    // so the band's inner surface follows the opening and doesn't fold over itself.
+    // A thick band still can't turn a sharp crown between two samples without its
+    // rings crossing, so a gateway's (thick band, tall narrow opening) is a doorway:
+    // straight sides and a half-circle top, which any band can follow.
+    const hw = width / 2, spring = underY - hw; // doorway: where the half-circle starts
+    const legA = Math.max(spring - ay, 0), legB = Math.max(spring - by, 0), arc = Math.PI * hw;
     const opening = (t: number) => {
-      const tt = Math.min(1, Math.max(0, t)) ** skew;
+      const tc = Math.min(1, Math.max(0, t));
+      if (plan) {
+        // Evenly along the doorway's outline: up the left side, over the top, down the right.
+        const d = tc * (legA + arc + legB);
+        if (d < legA) return { u: -hw, v: ay + d };
+        if (d < legA + arc) {
+          const a = Math.PI - (d - legA) / hw;
+          return { u: hw * Math.cos(a), v: spring + hw * Math.sin(a) };
+        }
+        return { u: hw, v: spring - (d - legA - arc) };
+      }
+      const tt = tc ** skew;
       return {
         u: -width / 2 + width * tt,
         v: ay + (by - ay) * tt + (underY - (ay + by) / 2) * Math.sin(Math.PI * tt) ** round,
@@ -372,7 +387,7 @@ export function placeObstacles(
     addSpan(f, ends[0], ends[1], deckR, rise, 'bridge', false);
   };
 
-  /** One or two gateways per course: the first arch placed always is, then by chance, at most two. */
+  /** One or two gateways per course: the first arch placed (before the route walk) always is, then by chance, at most two. */
   const isGateway = () => {
     const count = layout.arches.filter((a) => a.style === 'lintel').length;
     return count === 0 || (count < MAX_GATEWAYS && random() < p.gatewayChance);
@@ -471,12 +486,20 @@ export function placeObstacles(
     }
     return kinds[kinds.length - 1];
   };
+  // The guaranteed gateway goes first, while the route is still open (it's big): scan
+  // along from a random point until one fits. Its arch() call sees no lintel yet, so it's a gateway.
+  {
+    const span = end - start, from = Math.floor(random() * span), step = Math.round(RETRY_STEP / ROUTE_SPACING);
+    for (let k = 0; k < span && !layout.arches.some((a) => a.style === 'lintel'); k += step) {
+      const feature = features.arch(start + ((from + k) % span));
+      if (feature) layout.features.push(feature);
+    }
+  }
+
   for (let s = start; s < end; ) {
     // The same kind gets a few tries a little further on when it doesn't fit (a mesa
     // or a neighbour in the way), so big features aren't crowded out by small ones.
-    // No gateway by halfway round: insist on arches until one fits (it'll be the gateway).
-    const noGateway = !layout.arches.some((a) => a.style === 'lintel');
-    const kind = noGateway && s > (start + end) / 2 ? 'arch' : pick();
+    const kind = pick();
     let feature: Feature | null = null;
     for (let tryAt = 0; tryAt < RETRIES && !feature && s < end; tryAt++) {
       feature = features[kind](s);
@@ -485,6 +508,9 @@ export function placeObstacles(
     if (feature) layout.features.push(feature);
     s += Math.round(between(p.spacingMin, p.spacingMax) / ROUTE_SPACING);
   }
+
+  /** The whole of a scattered feature (not just its center) stays short of the cliffs' foot. */
+  const insideCliffs = (x: number, z: number, radius: number) => Math.hypot(x, z) + radius < boundaryAt(Math.atan2(z, x)) - 10;
 
   /** One scatter pass: rocks, clusters, buttes, towers and scenery arches at points from `where`, off the route. */
   const scatter = (tries: number, where: () => { x: number; z: number }, mix: ScatterMix) => {
@@ -495,6 +521,7 @@ export function placeObstacles(
         const style = random() < p.windowChance ? 'window' : 'open';
         const width = between(25, 60), height = between(30, 90);
         const radius = archReach(style, width);
+        if (!insideCliffs(x, z, radius)) continue;
         if (Math.hypot(x - spawn.x, z - spawn.z) < p.spawnClearance / 2 + radius) continue;
         if (distanceToRoute(x, z) < p.routeClearance + radius) continue;
         if (!fits(x, z, radius)) continue;
@@ -511,6 +538,7 @@ export function placeObstacles(
       const spread = cluster > 1 ? between(mix.spreadMin, mix.spreadMax) : 0;
       const r = butte ? between(15, 28) : tower ? between(7, 15) : between(3, 12);
       const radius = spread + Math.max(r, 9) * 1.3 + 4;
+      if (!insideCliffs(x, z, radius)) continue;
       if (Math.hypot(x - spawn.x, z - spawn.z) < p.spawnClearance / 2 + radius) continue;
       if (distanceToRoute(x, z) < p.routeClearance + radius) continue;
       if (!fits(x, z, radius, mix.gap)) continue;

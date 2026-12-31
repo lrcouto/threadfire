@@ -1,6 +1,7 @@
 import { DEFAULT_MESA_PARAMS, type Mesa, type MesaParams, mesaHeight, placeMesas } from './mesas';
 import { DEFAULT_OBSTACLE_PARAMS, type Feature, type ObstacleLayout, type ObstacleParams, placeObstacles } from './obstacles';
 import { fractalNoise2D, harmonics, mulberry32 } from './random';
+import { DEFAULT_SIDE_PASS_PARAMS, placeSidePass, type SidePass, type SidePassParams, sidePassFootprint, sidePassHeight, sidePassReliefMask, sidePassRoof } from './sidePass';
 import { clamp01, type HeightField, sampleHeight, smoothstep01, terrace } from './heightField';
 
 export { type HeightField, sampleHeight } from './heightField';
@@ -46,6 +47,7 @@ export interface CourseParams {
   /** Height where the soft ceiling starts. Some rocks (towers) reach past its hard stop. */
   ceiling: number;
   mesas: MesaParams;
+  sidePass: SidePassParams;
   obstacles: ObstacleParams;
 }
 
@@ -67,6 +69,7 @@ export const DEFAULT_COURSE_PARAMS: CourseParams = {
   cellSize: 8,
   ceiling: 210,
   mesas: DEFAULT_MESA_PARAMS,
+  sidePass: DEFAULT_SIDE_PASS_PARAMS,
   obstacles: DEFAULT_OBSTACLE_PARAMS,
 };
 
@@ -83,6 +86,8 @@ export interface Course {
   route: RoutePoint[];
   /** Plateaus raised out of the ground (already in `field`). */
   mesas: Mesa[];
+  /** Hidden corridor along the arena's edge (its wall is in `field`; its tunnel roof is in `obstacles.arches`). */
+  sidePass: SidePass;
   obstacles: ObstacleLayout;
   /** Height where the soft ceiling starts. */
   ceiling: number;
@@ -93,6 +98,7 @@ export interface Course {
 const ROUTE_SPACING = 4;
 const OUTER_MARGIN = 120; // cliff-top plateau kept beyond the cliffs, out to the mesh edge
 const SPAWN_HEIGHT = 30; // above the ground
+const HARD_STOP = 20; // above the ceiling: FlightModel's default ceilingSoftness
 
 export function generateCourse(seed: number, params: CourseParams = DEFAULT_COURSE_PARAMS): Course {
   const p = params;
@@ -136,8 +142,11 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
     return Math.abs(Math.hypot(x, z) - r) / Math.sqrt(1 + slope * slope);
   };
   const boundaryAt = (theta: number) => routeRadiusAt(theta) + p.boundaryMargin;
-  // Mesas beside the riverbed (and a few in the open), raised into the heights below.
-  const mesas = placeMesas(route, seed, routeDistance, boundaryAt, p.ceiling, p.washWidth + 10, p.mesas);
+  // The side pass first (a wall just inside the cliffs), then mesas beside the riverbed
+  // and in the center, kept off it. Both are raised into the heights below.
+  const sidePass = placeSidePass(boundaryAt, seed, p.ceiling, HARD_STOP, 0, p.sidePass); // the spawn is at θ = 0
+  const passGround = sidePassFootprint(sidePass, boundaryAt, p.sidePass);
+  const mesas = placeMesas(route, seed, routeDistance, boundaryAt, p.ceiling, p.washWidth + 10, p.mesas, passGround);
   const row = cells + 1;
   for (let j = 0; j <= cells; j++) {
     const z = field.originZ + j * p.cellSize;
@@ -151,28 +160,39 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
       const bumps = p.roughness * (1 + 3 * cliff) * bumpNoise(x / 40, z / 40);
       // Badlands: sharp ridges where the noise crosses zero, gullies between, eased
       // into ledges; fading out into a dry riverbed along the route.
-      const wash = smoothstep01((routeDistance(x, z) - p.washWidth) / p.washFade);
+      // (Also smoothed away on the side pass's floor.)
+      const wash = Math.min(smoothstep01((routeDistance(x, z) - p.washWidth) / p.washFade), sidePassReliefMask(sidePass, boundaryAt, x, z, p.sidePass));
       const ridge = (1 - Math.abs(ridgeNoise(x / p.ridgeSize, z / p.ridgeSize))) ** 3;
       const relief = terrace(p.ridges * ridge * wash, p.terraceStep);
       const basin = (ground + relief) * (1 - cliff) + cliffTop * cliff + bumps;
-      field.heights[j * row + i] = Math.max(basin, mesaHeight(mesas, x, z, p.mesas.terraceStep) + bumps);
+      const raised = Math.max(mesaHeight(mesas, x, z, p.mesas.terraceStep), sidePassHeight(sidePass, boundaryAt, x, z, p.sidePass));
+      field.heights[j * row + i] = Math.max(basin, raised + bumps);
     }
   }
 
   // 4. Obstacles along the route and scattered off it. Towers reach past the ceiling.
   // Mesas are reserved ground: features are placed around them.
-  const reserved: Feature[] = mesas.map((m) => ({ kind: 'mesa', x: m.x, z: m.z, radius: m.reach, routeIndex: -1 }));
+  const reserved: Feature[] = [
+    ...mesas.map((m): Feature => ({ kind: 'mesa', x: m.x, z: m.z, radius: m.reach, routeIndex: -1 })),
+    ...passGround.map((g): Feature => ({ kind: 'sidePass', x: g.x, z: g.z, radius: g.radius, routeIndex: -1 })),
+  ];
   const obstacles = placeObstacles(route, field, seed, boundaryAt, p.ceiling, p.obstacles, reserved);
+  // The tunnel's roof bands join the arches (same mesh and collider).
+  for (const roof of sidePassRoof(sidePass, boundaryAt, field, seed, p.cliffRun, p.sidePass)) {
+    obstacles.arches.push(roof);
+    for (let k = 0; k < roof.points.length; k++) obstacles.tallest = Math.max(obstacles.tallest, roof.points[k].y + roof.radii[k]);
+  }
 
   // 5. Spawn on the first route point, facing the next.
   const a = route[0], b = route[1];
   const len = Math.hypot(b.x - a.x, b.z - a.z);
   return {
     seed,
-    params: { ...p, mesas: { ...p.mesas }, obstacles: { ...p.obstacles, weights: { ...p.obstacles.weights }, centerMix: { ...p.obstacles.centerMix } } },
+    params: { ...p, mesas: { ...p.mesas }, sidePass: { ...p.sidePass }, obstacles: { ...p.obstacles, weights: { ...p.obstacles.weights }, centerMix: { ...p.obstacles.centerMix } } },
     field,
     route,
     mesas,
+    sidePass,
     obstacles,
     ceiling: p.ceiling,
     spawn: {
