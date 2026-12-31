@@ -29,3 +29,20 @@ export function sampleHeight(field: HeightField, x: number, z: number): number {
     ? h00 + (h11 - h01) * u + (h01 - h00) * v // triangle (i,j) (i,j+1) (i+1,j+1)
     : h00 + (h10 - h00) * u + (h11 - h10) * v; // triangle (i,j) (i+1,j+1) (i+1,j)
 }
+
+export function smoothstep01(v: number): number {
+  const t = clamp01(v);
+  return t * t * (3 - 2 * t);
+}
+
+/** Eases heights into flat ledges `step` tall with steep risers between. */
+export function terrace(h: number, step: number): number {
+  if (step <= 0) return h;
+  const level = Math.floor(h / step), f = h / step - level;
+  const k = 4; // riser steepness
+  return (level + f ** k / (f ** k + (1 - f) ** k)) * step;
+}
+
+export function clamp01(v: number): number {
+  return Math.min(Math.max(v, 0), 1);
+}

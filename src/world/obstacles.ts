@@ -60,9 +60,9 @@ export interface BoxPart {
   sizeZ: number;
 }
 
-export type FeatureKind = 'gate' | 'gateRun' | 'weave' | 'forest' | 'arch' | 'bridge' | 'scatter';
+export type FeatureKind = 'gate' | 'gateRun' | 'weave' | 'forest' | 'arch' | 'bridge' | 'scatter' | 'mesa';
 /** Feature kinds picked by weight while walking the route. */
-type RouteKind = Exclude<FeatureKind, 'scatter'>;
+type RouteKind = Exclude<FeatureKind, 'scatter' | 'mesa'>;
 
 /** One placed obstacle, for spacing checks, debugging and tests. */
 export interface Feature {
@@ -109,7 +109,7 @@ export interface ObstacleParams {
 export const DEFAULT_OBSTACLE_PARAMS: ObstacleParams = {
   spacingMin: 90,
   spacingMax: 170,
-  weights: { gate: 2, gateRun: 1.5, weave: 1.5, forest: 3, arch: 2, bridge: 1.5 },
+  weights: { gate: 2, gateRun: 1.5, weave: 1.5, forest: 3, arch: 3, bridge: 1.5 },
   scatterTries: 250,
   routeClearance: 40,
   spawnClearance: 150,
@@ -121,6 +121,8 @@ export const DEFAULT_OBSTACLE_PARAMS: ObstacleParams = {
 
 const ROUTE_SPACING = 4; // must match course.ts
 const FEATURE_GAP = 20; // free ground kept between features
+const RETRY_STEP = 30; // how far along the route to try again when a feature doesn't fit
+const RETRIES = 3;
 const SINK = 2; // how far rocks go into the ground
 const PROFILE_RINGS = 8; // profile has this many segments (one more value)
 const ARCH_SEGMENTS = 16; // arch center line has this many segments
@@ -134,11 +136,13 @@ export function placeObstacles(
   /** Soft ceiling height: towers are made to reach past its hard stop. */
   ceiling: number,
   params: ObstacleParams = DEFAULT_OBSTACLE_PARAMS,
+  /** Ground already taken (mesas): kept free, and listed first in `features`. */
+  reserved: Feature[] = [],
 ): ObstacleLayout {
   const p = params;
   const random = mulberry32(seed + 100);
   const between = (lo: number, hi: number) => lo + random() * (hi - lo);
-  const layout: ObstacleLayout = { rocks: [], arches: [], boxes: [], features: [], tallest: 0 };
+  const layout: ObstacleLayout = { rocks: [], arches: [], boxes: [], features: [...reserved], tallest: 0 };
   const n = route.length;
 
   const groundUnder = (x: number, z: number, radius: number) => {
@@ -266,6 +270,9 @@ export function placeObstacles(
       points.push({ x: f.x + f.sx * u + f.fx * w, y: o.v + nv * r, z: f.z + f.sz * u + f.fz * w });
       radii.push(r);
     }
+    // Sink both ends against the ground where they actually ended up (lumps and
+    // wobble move them a little off the spot measured above; ridges can step there).
+    for (const k of [0, points.length - 1]) points[k].y = Math.min(points[k].y, groundUnder(points[k].x, points[k].z, radii[k]));
     addArchPart(style, onRoute, points, radii);
 
     const footRock = (side: number, footR: number, half: number, size: number, rockHeight: number) => {
@@ -294,9 +301,9 @@ export function placeObstacles(
     const deckY = sampleHeight(field, f.x, f.z) + deck;
     const ends = [-1, 1].map((side) => {
       const x = f.x + f.sx * side * half, z = f.z + f.sz * side * half;
-      const top = deckY + between(4, 20);
-      addRock(random() < 0.6 ? 'butte' : 'column', x, z, rockR, top - sampleHeight(field, x, z));
-      return { x, y: deckY + between(-3, 3), z };
+      const top = addRock(random() < 0.6 ? 'butte' : 'column', x, z, rockR, deckY + between(4, 20) - sampleHeight(field, x, z));
+      // The rock sinks to the lowest ground under it, so its real top can come out lower: stay inside it.
+      return { x, y: Math.min(deckY + between(-3, 3), top - 4), z };
     });
     const [a, b] = ends;
     const rise = between(3, 10);
@@ -408,7 +415,14 @@ export function placeObstacles(
     return kinds[kinds.length - 1];
   };
   for (let s = start; s < end; ) {
-    const feature = features[pick()](s);
+    // The same kind gets a few tries a little further on when it doesn't fit (a mesa
+    // or a neighbour in the way), so big features aren't crowded out by small ones.
+    const kind = pick();
+    let feature: Feature | null = null;
+    for (let tryAt = 0; tryAt < RETRIES && !feature && s < end; tryAt++) {
+      feature = features[kind](s);
+      if (!feature) s += Math.round(RETRY_STEP / ROUTE_SPACING);
+    }
     if (feature) layout.features.push(feature);
     s += Math.round(between(p.spacingMin, p.spacingMax) / ROUTE_SPACING);
   }

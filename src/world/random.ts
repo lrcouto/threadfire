@@ -40,3 +40,17 @@ export function fractalNoise2D(seed: number, octaves = 3): (x: number, y: number
     return sum * norm;
   };
 }
+
+/** A random smooth periodic function of θ: Σ a_k sin(kθ + φ_k), k = 1..count, scaled so its peak |f| is exactly `amplitude`. */
+export function harmonics(random: () => number, count: number, amplitude: number): (theta: number) => number {
+  const terms = Array.from({ length: count }, (_, i) => ({
+    k: i + 1,
+    a: (0.5 + 0.5 * random()) / Math.sqrt(i + 1), // higher harmonics somewhat weaker: bends, not jitter
+    phase: random() * 2 * Math.PI,
+  }));
+  const raw = (theta: number) => terms.reduce((sum, t) => sum + t.a * Math.sin(t.k * theta + t.phase), 0);
+  let peak = 0;
+  for (let s = 0; s < 720; s++) peak = Math.max(peak, Math.abs(raw((s / 720) * 2 * Math.PI)));
+  const scale = amplitude / (peak || 1);
+  return (theta) => raw(theta) * scale;
+}

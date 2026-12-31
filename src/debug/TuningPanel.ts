@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { AimCamera } from '../camera/AimCamera';
 import type { BoltLauncher } from '../combat/BoltLauncher';
 import type { RamDash } from '../combat/RamDash';
+import type { AltitudeHaze } from '../effects/AltitudeHaze';
 import type { DashEffects } from '../effects/DashEffects';
 import type { GamepadInput } from '../input/GamepadInput';
 import type { HeadAim } from '../entities/HeadAim';
@@ -20,6 +21,8 @@ export interface Tunables {
   gamepad: GamepadInput;
   /** Debug line along the course route, when the course is loaded. */
   routeLine?: THREE.Object3D;
+  /** Fog closing in near the ceiling, when the course is loaded. */
+  haze?: AltitudeHaze;
 }
 
 /** Key that shows/hides the panel: the one left of 1 (`). */
@@ -80,6 +83,16 @@ export class TuningPanel {
     if (t.routeLine) {
       const course = this.gui.addFolder('Course');
       course.add(t.routeLine, 'visible').name('show route');
+    }
+
+    if (t.haze) {
+      const haze = this.gui.addFolder('Ceiling haze');
+      const h = t.haze.params;
+      haze.add(h, 'enabled').name('haze on');
+      haze.add(h, 'start', 0, 250, 5).name('starts at altitude');
+      haze.add(h, 'full', 0, 250, 5).name('thickest at altitude');
+      haze.add(h, 'hazeNear', 0, 300, 5).name('fog near when thick');
+      haze.add(h, 'hazeFar', 50, 1500, 10).name('fog far when thick');
     }
 
     const pad = this.gui.addFolder('Gamepad');

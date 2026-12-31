@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { AimCamera } from '../camera/AimCamera';
 import { BoltLauncher } from '../combat/BoltLauncher';
 import { RamDash } from '../combat/RamDash';
+import { AltitudeHaze } from '../effects/AltitudeHaze';
 import { DashEffects } from '../effects/DashEffects';
 import { ActionsHud } from '../debug/ActionsHud';
 import { TuningPanel } from '../debug/TuningPanel';
@@ -21,6 +22,9 @@ import { createTestArena } from '../world/testArena';
 
 /** Fixed for now; seeds in the URL and a "new course" button come later in M2. */
 const COURSE_SEED = 1;
+
+/** Pale dusty haze near the ceiling, against the dark sky of clear air. */
+const HAZE_COLOR = 0x9a8f84;
 
 /** Distance along the line of sight where the head's aim and the crosshair meet. */
 const AIM_RANGE = 150;
@@ -51,6 +55,8 @@ export class Game {
   private readonly bolts: BoltLauncher;
   private readonly dashEffects: DashEffects;
   private readonly hud: ActionsHud;
+  /** Course only: fog closes in near the ceiling. */
+  private readonly haze?: AltitudeHaze;
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -63,7 +69,8 @@ export class Game {
     const sky = 0x202025;
     this.scene.background = new THREE.Color(sky);
     // Fog fades distant things into the sky color: depth cue, and very PS1/N64.
-    this.scene.fog = new THREE.Fog(sky, 300, 1500);
+    const fog = new THREE.Fog(sky, 300, 1500);
+    this.scene.fog = fog;
     this.addLights();
     // World: the procedural course, or the M1 pillar arena with ?arena=test.
     let spawnYaw = 0;
@@ -84,6 +91,7 @@ export class Game {
       this.scene.add(routeLine);
       this.flight.params.minAltitude = -Infinity; // the terrain collides now
       this.flight.params.ceiling = course.ceiling;
+      this.haze = new AltitudeHaze(this.scene, fog, HAZE_COLOR, { full: course.ceiling });
       const { spawn } = course;
       this.dragon.root.position.set(spawn.x, spawn.y, spawn.z);
       spawnYaw = Math.atan2(-spawn.dirX, -spawn.dirZ); // forward is -Z
@@ -112,6 +120,7 @@ export class Game {
       dashEffects: this.dashEffects,
       gamepad: this.gamepad,
       routeLine,
+      haze: this.haze,
     });
     this.crosshair = document.createElement('div');
     this.crosshair.className = 'crosshair';
@@ -145,6 +154,7 @@ export class Game {
     this.flight.update(dt, a, d);
     this.collide();
     this.aimCamera.update(d.position); // after the dragon moved, so the camera doesn't lag a frame
+    this.haze?.update(this.camera.position.y);
     this.dashEffects.update(dt, this.flight.dashing);
 
     // The head aims at a point far along the camera's line of sight, so the breath line

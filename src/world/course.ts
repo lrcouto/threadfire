@@ -1,6 +1,7 @@
-import { DEFAULT_OBSTACLE_PARAMS, type ObstacleLayout, type ObstacleParams, placeObstacles } from './obstacles';
-import { fractalNoise2D, mulberry32 } from './random';
-import { type HeightField, sampleHeight } from './heightField';
+import { DEFAULT_MESA_PARAMS, type Mesa, type MesaParams, mesaHeight, placeMesas } from './mesas';
+import { DEFAULT_OBSTACLE_PARAMS, type Feature, type ObstacleLayout, type ObstacleParams, placeObstacles } from './obstacles';
+import { fractalNoise2D, harmonics, mulberry32 } from './random';
+import { clamp01, type HeightField, sampleHeight, smoothstep01, terrace } from './heightField';
 
 export { type HeightField, sampleHeight } from './heightField';
 
@@ -44,6 +45,7 @@ export interface CourseParams {
   cellSize: number;
   /** Height where the soft ceiling starts. Some rocks (towers) reach past its hard stop. */
   ceiling: number;
+  mesas: MesaParams;
   obstacles: ObstacleParams;
 }
 
@@ -64,6 +66,7 @@ export const DEFAULT_COURSE_PARAMS: CourseParams = {
   washFade: 70,
   cellSize: 8,
   ceiling: 210,
+  mesas: DEFAULT_MESA_PARAMS,
   obstacles: DEFAULT_OBSTACLE_PARAMS,
 };
 
@@ -78,6 +81,8 @@ export interface Course {
   field: HeightField;
   /** Closed loop, points 4 units apart: the last connects back to the first. */
   route: RoutePoint[];
+  /** Plateaus raised out of the ground (already in `field`). */
+  mesas: Mesa[];
   obstacles: ObstacleLayout;
   /** Height where the soft ceiling starts. */
   ceiling: number;
@@ -130,6 +135,9 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
     const slope = (routeRadiusAt(theta + 1e-3) - routeRadiusAt(theta - 1e-3)) / 2e-3 / r;
     return Math.abs(Math.hypot(x, z) - r) / Math.sqrt(1 + slope * slope);
   };
+  const boundaryAt = (theta: number) => routeRadiusAt(theta) + p.boundaryMargin;
+  // Mesas beside the riverbed (and a few in the open), raised into the heights below.
+  const mesas = placeMesas(route, seed, routeDistance, boundaryAt, p.ceiling, p.washWidth + 10, p.mesas);
   const row = cells + 1;
   for (let j = 0; j <= cells; j++) {
     const z = field.originZ + j * p.cellSize;
@@ -146,22 +154,25 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
       const wash = smoothstep01((routeDistance(x, z) - p.washWidth) / p.washFade);
       const ridge = (1 - Math.abs(ridgeNoise(x / p.ridgeSize, z / p.ridgeSize))) ** 3;
       const relief = terrace(p.ridges * ridge * wash, p.terraceStep);
-      field.heights[j * row + i] = (ground + relief) * (1 - cliff) + cliffTop * cliff + bumps;
+      const basin = (ground + relief) * (1 - cliff) + cliffTop * cliff + bumps;
+      field.heights[j * row + i] = Math.max(basin, mesaHeight(mesas, x, z, p.mesas.terraceStep) + bumps);
     }
   }
 
   // 4. Obstacles along the route and scattered off it. Towers reach past the ceiling.
-  const boundaryAt = (theta: number) => routeRadiusAt(theta) + p.boundaryMargin;
-  const obstacles = placeObstacles(route, field, seed, boundaryAt, p.ceiling, p.obstacles);
+  // Mesas are reserved ground: features are placed around them.
+  const reserved: Feature[] = mesas.map((m) => ({ kind: 'mesa', x: m.x, z: m.z, radius: m.reach, routeIndex: -1 }));
+  const obstacles = placeObstacles(route, field, seed, boundaryAt, p.ceiling, p.obstacles, reserved);
 
   // 5. Spawn on the first route point, facing the next.
   const a = route[0], b = route[1];
   const len = Math.hypot(b.x - a.x, b.z - a.z);
   return {
     seed,
-    params: { ...p, obstacles: { ...p.obstacles, weights: { ...p.obstacles.weights } } },
+    params: { ...p, mesas: { ...p.mesas }, obstacles: { ...p.obstacles, weights: { ...p.obstacles.weights } } },
     field,
     route,
+    mesas,
     obstacles,
     ceiling: p.ceiling,
     spawn: {
@@ -172,35 +183,4 @@ export function generateCourse(seed: number, params: CourseParams = DEFAULT_COUR
       dirZ: (b.z - a.z) / len,
     },
   };
-}
-
-/** A random smooth periodic function of θ: Σ a_k sin(kθ + φ_k), k = 1..count, scaled so its peak |f| is exactly `amplitude`. */
-function harmonics(random: () => number, count: number, amplitude: number): (theta: number) => number {
-  const terms = Array.from({ length: count }, (_, i) => ({
-    k: i + 1,
-    a: (0.5 + 0.5 * random()) / Math.sqrt(i + 1), // higher harmonics somewhat weaker: bends, not jitter
-    phase: random() * 2 * Math.PI,
-  }));
-  const raw = (theta: number) => terms.reduce((sum, t) => sum + t.a * Math.sin(t.k * theta + t.phase), 0);
-  let peak = 0;
-  for (let s = 0; s < 720; s++) peak = Math.max(peak, Math.abs(raw((s / 720) * 2 * Math.PI)));
-  const scale = amplitude / (peak || 1);
-  return (theta) => raw(theta) * scale;
-}
-
-function smoothstep01(v: number): number {
-  const t = clamp01(v);
-  return t * t * (3 - 2 * t);
-}
-
-/** Eases heights into flat ledges `step` tall with steep risers between. */
-function terrace(h: number, step: number): number {
-  if (step <= 0) return h;
-  const level = Math.floor(h / step), f = h / step - level;
-  const k = 4; // riser steepness
-  return (level + f ** k / (f ** k + (1 - f) ** k)) * step;
-}
-
-function clamp01(v: number): number {
-  return Math.min(Math.max(v, 0), 1);
 }

@@ -14,7 +14,7 @@ describe('obstacle layout', () => {
 
   it('uses every kind of feature across seeds', () => {
     const kinds = new Set(SEEDS.flatMap((s) => generateCourse(s).obstacles.features.map((f) => f.kind)));
-    expect([...kinds].sort()).toEqual(['arch', 'bridge', 'forest', 'gate', 'gateRun', 'scatter', 'weave']);
+    expect([...kinds].sort()).toEqual(['arch', 'bridge', 'forest', 'gate', 'gateRun', 'mesa', 'scatter', 'weave']);
   });
 
   it.each(SEEDS)('seed %i: features never overlap', (seed) => {
