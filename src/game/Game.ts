@@ -23,8 +23,10 @@ import { createTestArena } from '../world/testArena';
 /** Fixed for now; seeds in the URL and a "new course" button come later in M2. */
 const COURSE_SEED = 1;
 
-/** Pale dusty haze near the ceiling, against the dark sky of clear air. */
-const HAZE_COLOR = 0x9a8f84;
+/** Midday sky; also the fog color in clear air, so distant land fades into blue. */
+const SKY_COLOR = 0x6fa8dc;
+/** Pale blue haze near the ceiling: the atmosphere tone over the land seen from high up. */
+const HAZE_COLOR = 0x9bafc1;
 
 /** Distance along the line of sight where the head's aim and the crosshair meet. */
 const AIM_RANGE = 150;
@@ -66,7 +68,7 @@ export class Game {
 
     this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 3000);
 
-    const sky = 0x202025;
+    const sky = SKY_COLOR;
     this.scene.background = new THREE.Color(sky);
     // Fog fades distant things into the sky color: depth cue, and very PS1/N64.
     const fog = new THREE.Fog(sky, 300, 1500);

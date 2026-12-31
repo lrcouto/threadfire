@@ -89,6 +89,16 @@ export class TuningPanel {
       const haze = this.gui.addFolder('Ceiling haze');
       const h = t.haze.params;
       haze.add(h, 'enabled').name('haze on');
+      // THREE.Color keeps linear values; the pickers work in sRGB hex, so go through getHexString/set.
+      const haze3 = t.haze;
+      const colors = {
+        get sky() { return `#${haze3.clearColor.getHexString()}`; },
+        set sky(v: string) { haze3.clearColor.set(v); },
+        get haze() { return `#${haze3.hazeColor.getHexString()}`; },
+        set haze(v: string) { haze3.hazeColor.set(v); },
+      };
+      haze.addColor(colors, 'sky').name('sky / clear fog color');
+      haze.addColor(colors, 'haze').name('haze color');
       haze.add(h, 'start', 0, 250, 5).name('starts at altitude');
       haze.add(h, 'full', 0, 250, 5).name('thickest at altitude');
       haze.add(h, 'hazeNear', 0, 300, 5).name('fog near when thick');

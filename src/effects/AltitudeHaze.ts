@@ -28,7 +28,7 @@ export const DEFAULT_HAZE_PARAMS: HazeParams = {
   clearNear: 300,
   clearFar: 1500,
   hazeNear: 60,
-  hazeFar: 350,
+  hazeFar: 400,
 };
 
 /** Fog at an altitude: near/far distances and how far toward the haze color (0..1). */
@@ -44,8 +44,9 @@ export class AltitudeHaze {
   readonly params: HazeParams;
   private readonly fog: THREE.Fog;
   private readonly scene: THREE.Scene;
-  private readonly clearColor: THREE.Color;
-  private readonly hazeColor: THREE.Color;
+  /** Fog and sky color in clear air, and at the haze's thickest. Edited live by the tuning panel. */
+  readonly clearColor: THREE.Color;
+  readonly hazeColor: THREE.Color;
 
   constructor(scene: THREE.Scene, fog: THREE.Fog, hazeColor: THREE.ColorRepresentation, params: Partial<HazeParams> = {}) {
     this.scene = scene;
