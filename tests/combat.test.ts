@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { BoltLauncher } from '../src/combat/BoltLauncher';
+import { BoltLauncher, type BoltTarget, segmentHitsSphere } from '../src/combat/BoltLauncher';
 import { RamDash } from '../src/combat/RamDash';
 import { neutralActions } from '../src/input/actions';
 import { PillarCollider } from '../src/world/colliders';
@@ -15,32 +15,77 @@ describe('BoltLauncher', () => {
     const launcher = new BoltLauncher(scene);
     const velocity = new THREE.Vector3(0, 0, -60);
     const colliders = [new PillarCollider(0, -200, 6, 100)];
+    const targets: BoltTarget[] = [];
     let fired = 0;
     const run = (seconds: number, fire: boolean) => {
-      for (let i = 0; i < Math.round(seconds / DT); i++) {
-        const before = launcher.charges;
-        launcher.update(DT, fire, head, velocity, colliders);
-        if (launcher.charges < before) fired++;
-      }
+      for (let i = 0; i < Math.round(seconds / DT); i++) if (launcher.update(DT, fire, head, velocity, colliders, targets)) fired++;
       return fired;
     };
-    return { scene, launcher, run };
+    return { scene, head, launcher, run, targets };
   };
 
-  it('fires a magazine, then stays empty while fire is held', () => {
+  it('fires one bolt per cooldown while fire is held', () => {
     const { launcher, run } = setup();
-    expect(run(1, true)).toBe(launcher.maxCharges);
-    expect(run(2, true)).toBe(launcher.maxCharges);
-    expect(launcher.charges).toBe(0);
+    expect(launcher.cooldown).toBe(0.5);
+    expect(run(0.01, true)).toBe(1); // at once
+    expect(run(0.45, true)).toBe(1); // still cooling down
+    expect(run(2, true)).toBe(5); // then every 0.5 s
   });
 
-  it('refills rechargeDelay seconds after the last shot', () => {
+  it('is ready again cooldown seconds after a shot', () => {
     const { launcher, run } = setup();
-    run(1, true); // last shot leaves at 2 × fireInterval = 0.4 s
-    run(launcher.rechargeDelay - 0.7, false);
-    expect(launcher.charges).toBe(0);
-    run(0.5, false);
-    expect(launcher.charges).toBe(launcher.maxCharges);
+    run(DT, true);
+    expect(launcher.cooldownLeft).toBeGreaterThan(0.45);
+    run(0.5 + DT, false);
+    expect(launcher.cooldownLeft).toBe(0);
+    expect(run(DT, true)).toBe(2);
+  });
+
+  /** A target: one sphere at `at`, counting hits. */
+  const sphereTarget = (at: THREE.Vector3, radius = 0.5) => {
+    const t = { hittable: true, hitSpheres: [{ center: at, radius }], hits: 0, damage: 0, point: new THREE.Vector3(),
+      hit(d: number, p: THREE.Vector3) { t.hits++; t.damage += d; t.point.copy(p); } };
+    return t;
+  };
+
+  it('hits a target in its path, once, dealing its damage', () => {
+    const { launcher, run, targets } = setup();
+    const t = sphereTarget(new THREE.Vector3(0, 30, -100));
+    targets.push(t);
+    run(DT, true);
+    run(0.4, false);
+    expect(t.hits).toBe(1);
+    expect(t.damage).toBe(launcher.damage);
+    expect(t.point.z).toBeGreaterThan(-101.5); // stopped at the target, not past it
+    expect(launcher.inFlight).toBe(0);
+  });
+
+  it('misses a target just off its path', () => {
+    const { run, targets } = setup();
+    const t = sphereTarget(new THREE.Vector3(1.2, 30, -100)); // bolt r 0.4 + target r 0.5 < 1.2
+    targets.push(t);
+    run(DT, true);
+    run(0.4, false);
+    expect(t.hits).toBe(0);
+  });
+
+  it('cannot skip through a small target between frames, however fast', () => {
+    const { launcher, run, targets } = setup();
+    launcher.muzzleSpeed = 1000; // ~18 units per frame, much more than the target is wide
+    const t = sphereTarget(new THREE.Vector3(0, 30, -77.3), 0.3);
+    targets.push(t);
+    run(DT, true);
+    run(0.3, false);
+    expect(t.hits).toBe(1);
+  });
+
+  it('ignores targets that are not hittable', () => {
+    const { run, targets } = setup();
+    const t = { ...sphereTarget(new THREE.Vector3(0, 30, -100)), hittable: false };
+    targets.push(t);
+    run(DT, true);
+    run(0.4, false);
+    expect(t.hits).toBe(0);
   });
 
   it('returns bolts and puffs to the pool, leaving the scene clean', () => {
@@ -49,6 +94,16 @@ describe('BoltLauncher', () => {
     expect(scene.children.length).toBeGreaterThan(1);
     run(4, false);
     expect(scene.children.length).toBe(1);
+  });
+});
+
+describe('segmentHitsSphere', () => {
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  it('gives the fraction where the swept sphere first touches', () => {
+    expect(segmentHitsSphere(v(0, 0, 0), v(10, 0, 0), 0.5, v(5, 0, 0), 1.5)).toBeCloseTo(0.3, 6);
+    expect(segmentHitsSphere(v(0, 0, 0), v(10, 0, 0), 0.5, v(5, 2.1, 0), 1.5)).toBeNull();
+    expect(segmentHitsSphere(v(0, 0, 0), v(2, 0, 0), 0.5, v(5, 0, 0), 1.5)).toBeNull(); // falls short
+    expect(segmentHitsSphere(v(5, 0, 0), v(9, 0, 0), 0.5, v(5, 0, 0), 1.5)).toBe(0); // starts inside
   });
 });
 

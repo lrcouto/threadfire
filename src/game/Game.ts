@@ -7,8 +7,10 @@ import { DashEffects } from '../effects/DashEffects';
 import { ActionsHud } from '../debug/ActionsHud';
 import { TuningPanel } from '../debug/TuningPanel';
 import { Dragon } from '../entities/Dragon';
+import { DummyFlyer, findClearCircle } from '../entities/DummyFlyer';
 import { HeadAim } from '../entities/HeadAim';
 import { FlightModel } from '../flight/FlightModel';
+import { TargetHealthBar } from '../hud/TargetHealthBar';
 import { CombinedInput } from '../input/CombinedInput';
 import { GamepadInput } from '../input/GamepadInput';
 import { KeyboardInput } from '../input/KeyboardInput';
@@ -27,6 +29,10 @@ const COURSE_SEED = 1;
 const SKY_COLOR = 0x6fa8dc;
 /** Pale blue haze near the ceiling: the atmosphere tone over the land seen from high up. */
 const HAZE_COLOR = 0x9bafc1;
+
+/** Target dummy colors: blue-teal scales, dark membranes, so it stands out against the orange player and the sandstone. */
+const DUMMY_COLOR = 0x2fa3b5;
+const DUMMY_ACCENT = 0x1c3d5a;
 
 /** Distance along the line of sight where the head's aim and the crosshair meet. */
 const AIM_RANGE = 150;
@@ -61,6 +67,9 @@ export class Game {
   private readonly sun = new THREE.DirectionalLight(0xfff4e2, 2);
   /** Course only: fog closes in near the ceiling. */
   private readonly haze?: AltitudeHaze;
+  /** Target dragon circling the course (none in the test arena, or if no clear circle was found). */
+  private readonly dummy?: DummyFlyer;
+  private readonly dummyBar?: TargetHealthBar;
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -100,6 +109,14 @@ export class Game {
       this.dragon.root.position.set(spawn.x, spawn.y, spawn.z);
       spawnYaw = Math.atan2(-spawn.dirX, -spawn.dirZ); // forward is -Z
       this.dragon.root.rotation.y = spawnYaw;
+      // A target dragon circling somewhere clear ahead of the spawn.
+      const circle = findClearCircle(spawn, this.colliders, (x, z) => sampleHeight(course.field, x, z), course.ceiling);
+      if (circle) {
+        const body = new Dragon({ color: DUMMY_COLOR, accentColor: DUMMY_ACCENT });
+        this.scene.add(body.root);
+        this.dummy = new DummyFlyer(body, circle, (x, z) => sampleHeight(course.field, x, z));
+        this.dummyBar = new TargetHealthBar(container);
+      }
     }
 
     this.dragon.root.add(new THREE.AxesHelper(1.5)); // child, so it shows the dragon's local axes
@@ -125,6 +142,7 @@ export class Game {
       gamepad: this.gamepad,
       routeLine,
       haze: this.haze,
+      dummy: this.dummy,
       lights: { sky: this.skyLight, sun: this.sun },
     });
     this.crosshair = document.createElement('div');
@@ -160,6 +178,7 @@ export class Game {
     this.collide();
     this.aimCamera.update(d.position); // after the dragon moved, so the camera doesn't lag a frame
     this.haze?.update(this.camera.position.y);
+    this.dummy?.update(dt);
     this.dashEffects.update(dt, this.flight.dashing);
 
     // The head aims at a point far along the camera's line of sight, so the breath line
@@ -168,7 +187,9 @@ export class Game {
     this.headAim.update(dt, this.aimPoint, this.dragon);
     this.crosshair.classList.toggle('out-of-reach', !this.headAim.inReach);
     // After the head is aimed, so bolts leave along this frame's aim.
-    this.bolts.update(dt, a.fire, this.dragon.head, this.flight.velocity, this.colliders);
+    this.bolts.update(dt, a.fire, this.dragon.head, this.flight.velocity, this.colliders, this.dummy ? [this.dummy] : []);
+    if (this.dummy && this.dummyBar)
+      this.dummyBar.update(this.camera, this.dummy.position, this.dummy.health / this.dummy.maxHealth, window.innerWidth, window.innerHeight);
 
     this.hud.show(a, {
       speed:
@@ -178,9 +199,8 @@ export class Game {
       altitude: d.position.y.toFixed(1),
       bank: `${deg(this.flight.bank)}°`,
       head: `${deg(this.headAim.yaw)}° / ${deg(this.headAim.pitch)}°`,
-      bolts:
-        '●'.repeat(this.bolts.charges) + '○'.repeat(this.bolts.maxCharges - this.bolts.charges) +
-        (this.bolts.rechargeLeft > 0 ? `  ${this.bolts.rechargeLeft.toFixed(1)}s` : ''),
+      bolt: this.bolts.cooldownLeft > 0 ? `${this.bolts.cooldownLeft.toFixed(1)}s` : 'ready',
+      ...(this.dummy && { dummy: `${this.dummy.health}/${this.dummy.maxHealth}${this.dummy.hittable ? '' : '  DOWN'}` }),
       dash: this.ram.cooldownLeft > 0 ? `${this.ram.cooldownLeft.toFixed(1)}s` : 'ready',
       mouse: this.aimCamera.locked ? 'captured (Esc releases)' : 'click to capture',
       pad: this.gamepad.connected ? this.gamepad.connected.slice(0, 28) : 'press a button to connect',

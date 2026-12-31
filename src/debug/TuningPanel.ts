@@ -5,6 +5,7 @@ import type { BoltLauncher } from '../combat/BoltLauncher';
 import type { RamDash } from '../combat/RamDash';
 import type { AltitudeHaze } from '../effects/AltitudeHaze';
 import type { DashEffects } from '../effects/DashEffects';
+import type { DummyFlyer } from '../entities/DummyFlyer';
 import type { GamepadInput } from '../input/GamepadInput';
 import type { HeadAim } from '../entities/HeadAim';
 import type { FlightModel } from '../flight/FlightModel';
@@ -23,6 +24,8 @@ export interface Tunables {
   routeLine?: THREE.Object3D;
   /** Fog closing in near the ceiling, when the course is loaded. */
   haze?: AltitudeHaze;
+  /** Target dragon circling the course, when the course is loaded. */
+  dummy?: DummyFlyer;
   lights: { sky: THREE.HemisphereLight; sun: THREE.DirectionalLight };
 }
 
@@ -106,6 +109,18 @@ export class TuningPanel {
       haze.add(h, 'hazeFar', 50, 1500, 10).name('fog far when thick');
     }
 
+    if (t.dummy) {
+      const dummy = this.gui.addFolder('Dummy');
+      dummy.add(t.dummy, 'paused');
+      dummy.add(t.dummy, 'speed', 0, 150, 1);
+      dummy.add(t.dummy, 'maxHealth', 10, 500, 10).name('max health');
+      dummy.add(t.dummy, 'respawnDelay', 0.5, 15, 0.5).name('respawn (s)');
+      dummy.add(t.dummy.path, 'radius', 30, 200, 1);
+      dummy.add(t.dummy.path, 'y', 0, 260, 1).name('height (absolute)');
+      dummy.add(t.dummy.path, 'direction', { anticlockwise: 1, clockwise: -1 });
+      dummy.close();
+    }
+
     const light = this.gui.addFolder('Lighting');
     light.add(t.lights.sky, 'intensity', 0, 4, 0.05).name('sky light');
     light.addColor(hexProxy(t.lights.sky.color), 'hex').name('sky light color (from above)');
@@ -124,10 +139,9 @@ export class TuningPanel {
     combat.add(t.ram, 'cooldown', 0, 10, 0.1).name('ram cooldown (s)');
     combat.add(t.ram, 'dashSpeed', 0, 200, 5).name('dash extra speed');
     combat.add(t.ram, 'dashDuration', 0, 2, 0.05).name('dash hold (s)');
-    combat.add(t.bolts, 'maxCharges', 1, 10, 1).name('bolts per magazine');
-    combat.add(t.bolts, 'rechargeDelay', 0, 10, 0.1).name('bolt recharge (s)');
-    combat.add(t.bolts, 'fireInterval', 0.05, 1, 0.01).name('bolt interval (s)');
-    combat.add(t.bolts, 'muzzleSpeed', 50, 600, 10).name('bolt speed');
+    combat.add(t.bolts, 'cooldown', 0.05, 2, 0.05).name('bolt cooldown (s)');
+    combat.add(t.bolts, 'damage', 1, 100, 1).name('bolt damage');
+    combat.add(t.bolts, 'muzzleSpeed', 50, 1000, 10).name('bolt speed');
     combat.add(t.bolts, 'lifetime', 0.2, 5, 0.1).name('bolt lifetime (s)');
     combat.add(t.dashEffects, 'fovChange', -30, 30, 1).name('dash FOV change °');
     combat.add(t.dashEffects, 'vignetteStrength', 0, 1, 0.05).name('dash tunnel vision');
