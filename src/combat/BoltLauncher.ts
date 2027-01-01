@@ -10,6 +10,7 @@ interface Bolt {
 interface Puff {
   mesh: THREE.Mesh;
   age: number;
+  size: number;
 }
 
 /** Something bolts can hit: a set of world-space spheres, and what happens when hit. */
@@ -175,10 +176,12 @@ export class BoltLauncher {
     }
   }
 
-  private spawnPuff(at: THREE.Vector3): void {
-    const puff = this.sparePuffs.pop() ?? { mesh: new THREE.Mesh(this.puffGeometry, this.puffMaterial.clone()), age: 0 };
+  /** An impact puff at `at`; `size` scales it (1 = a bolt's). */
+  spawnPuff(at: THREE.Vector3, size = 1): void {
+    const puff = this.sparePuffs.pop() ?? { mesh: new THREE.Mesh(this.puffGeometry, this.puffMaterial.clone()), age: 0, size };
     puff.mesh.position.copy(at);
     puff.age = 0;
+    puff.size = size;
     this.scene.add(puff.mesh);
     this.puffs.push(puff);
   }
@@ -188,7 +191,7 @@ export class BoltLauncher {
       const puff = this.puffs[i];
       puff.age += dt;
       const t = puff.age / PUFF_DURATION; // 0 → 1
-      puff.mesh.scale.setScalar(0.5 + 3 * t);
+      puff.mesh.scale.setScalar((0.5 + 3 * t) * puff.size);
       (puff.mesh.material as THREE.MeshBasicMaterial).opacity = 1 - t;
       if (t >= 1) {
         this.scene.remove(puff.mesh);

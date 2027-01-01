@@ -1,5 +1,9 @@
 import type * as THREE from 'three';
 
+/** Most the camera is jolted by a full shake (world units). */
+const MAX_SHAKE = 0.8;
+const SHAKE_DECAY = 3; // 1/s
+
 /**
  * Screen effects for the ram dash: the field of view changes and dark edges close
  * in (tunnel vision) while dashing, then both relax. One `intensity` (0..1) drives
@@ -16,6 +20,7 @@ export class DashEffects {
   release = 4;
 
   private intensity = 0;
+  private trauma = 0;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly baseFov: number;
   private readonly vignette: HTMLDivElement;
@@ -28,7 +33,20 @@ export class DashEffects {
     container.appendChild(this.vignette);
   }
 
+  /** Jolt the camera (ram impact): `amount` 0..1 adds up, then fades. */
+  shake(amount: number): void {
+    this.trauma = Math.min(1, this.trauma + amount);
+  }
+
+  /** Call after the camera is placed for the frame. */
   update(dt: number, dashing: boolean): void {
+    if (this.trauma > 0) {
+      const k = this.trauma * this.trauma * MAX_SHAKE; // squared: big hits jolt, small ones barely
+      this.camera.position.x += (Math.random() * 2 - 1) * k;
+      this.camera.position.y += (Math.random() * 2 - 1) * k;
+      this.camera.position.z += (Math.random() * 2 - 1) * k;
+      this.trauma = Math.max(0, this.trauma - SHAKE_DECAY * dt);
+    }
     const target = dashing ? 1 : 0;
     const rate = dashing ? this.attack : this.release;
     this.intensity += (target - this.intensity) * (1 - Math.exp(-rate * dt));

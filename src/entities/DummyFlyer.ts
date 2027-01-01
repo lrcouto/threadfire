@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { BoltTarget } from '../combat/BoltLauncher';
+import type { RamTarget } from '../combat/RamAttack';
 import type { Collider } from '../world/colliders';
 import type { Dragon } from './Dragon';
 
@@ -77,6 +77,8 @@ export function findClearCircle(
 }
 
 const FLASH_TIME = 0.15; // seconds of white glow after a hit
+const KNOCK_DRAG = 5; // 1/s: how fast a knock's speed dies
+const KNOCK_RETURN = 2.5; // 1/s: how fast it eases back onto its circle
 const FALL_GRAVITY = 40;
 
 /**
@@ -85,7 +87,7 @@ const FALL_GRAVITY = 40;
  * downed: it falls away, disappears on reaching the ground, and comes back on its
  * circle with full health after `respawnDelay`. Tunable live from the panel.
  */
-export class DummyFlyer implements BoltTarget {
+export class DummyFlyer implements RamTarget {
   /** Units per second along the circle. */
   speed = 60;
   paused = false;
@@ -96,6 +98,11 @@ export class DummyFlyer implements BoltTarget {
   readonly path: CirclePath;
   /** The dragon's collision spheres in world space, kept current: what bolts test against. */
   readonly hitSpheres: { center: THREE.Vector3; radius: number }[];
+  /** Rams connect this far past the body spheres: the wings (6.2 across). */
+  readonly ramReach = 1.5;
+  /** Knocked off its circle by this much, easing back (world units). */
+  readonly knockOffset = new THREE.Vector3();
+  private readonly knockVelocity = new THREE.Vector3();
   private angle = 0;
   private sinceHit = Infinity;
   /** Seconds since downed; null while flying. */
@@ -129,8 +136,12 @@ export class DummyFlyer implements BoltTarget {
   readonly predict = (t: number, out: THREE.Vector3): THREE.Vector3 => {
     const angle = this.angle + (this.paused ? 0 : (this.path.direction * this.speed * t) / Math.max(this.path.radius, 1));
     poseOnCircle(this.path, angle, this.speed, out, predictQuat);
-    return out.add(predictOffset.copy(BODY_MIDDLE).applyQuaternion(predictQuat));
+    return out.add(predictOffset.copy(BODY_MIDDLE).applyQuaternion(predictQuat)).add(this.knockOffset);
   };
+
+  knock(velocity: THREE.Vector3): void {
+    this.knockVelocity.add(velocity);
+  }
 
   hit(damage: number, _point: THREE.Vector3): void {
     if (!this.hittable) return;
@@ -144,6 +155,10 @@ export class DummyFlyer implements BoltTarget {
     this.dragon.setFlash(this.sinceHit < FLASH_TIME ? 1 - this.sinceHit / FLASH_TIME : 0);
     // The circle keeps turning while down, so it comes back somewhere else round it.
     if (!this.paused) this.angle += (this.path.direction * this.speed * dt) / Math.max(this.path.radius, 1);
+    // Knockback: shoved along, slowing fast, while drawn back to the circle (~1 s).
+    this.knockOffset.addScaledVector(this.knockVelocity, dt);
+    this.knockVelocity.multiplyScalar(Math.exp(-KNOCK_DRAG * dt));
+    this.knockOffset.multiplyScalar(Math.exp(-KNOCK_RETURN * dt));
     if (this.downedFor === null) {
       this.place();
       return;
@@ -166,6 +181,8 @@ export class DummyFlyer implements BoltTarget {
 
   private down(): void {
     this.downedFor = 0;
+    this.knockVelocity.set(0, 0, 0);
+    this.knockOffset.set(0, 0, 0);
     // Keep its forward speed, nose dipping as it falls.
     this.fallVelocity.set(0, 0, -this.speed).applyQuaternion(this.dragon.root.quaternion);
   }
@@ -173,6 +190,7 @@ export class DummyFlyer implements BoltTarget {
   private place(): void {
     const root = this.dragon.root;
     poseOnCircle(this.path, this.angle, this.speed, root.position, root.quaternion);
+    root.position.add(this.knockOffset);
     root.updateMatrixWorld();
     this.dragon.collisionSpheres.forEach((s, i) => {
       this.hitSpheres[i].center.copy(s.offset).applyMatrix4(root.matrixWorld);

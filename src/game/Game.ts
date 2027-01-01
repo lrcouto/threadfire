@@ -3,6 +3,7 @@ import { AimCamera } from '../camera/AimCamera';
 import { BoltLauncher } from '../combat/BoltLauncher';
 import { AimAssist } from '../combat/AimAssist';
 import { newLeadSolution, solveLead } from '../combat/lead';
+import { RamAttack } from '../combat/RamAttack';
 import { RamDash } from '../combat/RamDash';
 import { AltitudeHaze } from '../effects/AltitudeHaze';
 import { DashEffects } from '../effects/DashEffects';
@@ -19,7 +20,7 @@ import { GamepadInput } from '../input/GamepadInput';
 import { KeyboardInput } from '../input/KeyboardInput';
 import { MouseInput } from '../input/MouseInput';
 import type { Collider } from '../world/colliders';
-import { HeightFieldCollider } from '../world/colliders';
+import { HeightFieldCollider, SphereCollider } from '../world/colliders';
 import { type Course, generateCourse, sampleHeight } from '../world/course';
 import { createObstacles } from '../world/obstacleMeshes';
 import { createTerrainMesh } from '../world/terrainMesh';
@@ -81,6 +82,11 @@ export class Game {
   /** Target dragon circling the course (none in the test arena, or if no clear circle was found). */
   private readonly dummy?: DummyFlyer;
   private readonly dummyBar?: TargetHealthBar;
+  private readonly ramAttack = new RamAttack();
+  private readonly dashToward = new THREE.Vector3();
+  private readonly ramTargets: DummyFlyer[] = [];
+  /** The dummy's body, to bump into (it moves: live sphere centers). */
+  private readonly dummyColliders: SphereCollider[] = [];
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -126,6 +132,8 @@ export class Game {
         const body = new Dragon({ color: DUMMY_COLOR, accentColor: DUMMY_ACCENT });
         this.scene.add(body.root);
         this.dummy = new DummyFlyer(body, circle, (x, z) => sampleHeight(course.field, x, z));
+        this.ramTargets.push(this.dummy);
+        this.dummyColliders.push(...this.dummy.hitSpheres.map((s) => new SphereCollider(s.center, s.radius)));
         this.dummyBar = new TargetHealthBar(container);
       }
     }
@@ -155,6 +163,7 @@ export class Game {
       haze: this.haze,
       dummy: this.dummy,
       assist: this.assist,
+      ramAttack: this.ramAttack,
       lights: { sky: this.skyLight, sun: this.sun },
     });
     this.reticle = new Reticle(container);
@@ -181,14 +190,25 @@ export class Game {
     this.aimCamera.addStickLook(this.gamepad.look.x, this.gamepad.look.y, dt);
 
     const d = this.dragon.root;
+    this.dummy?.update(dt); // first, so its spheres are where it is this frame
     if (this.ram.update(dt, a.ram)) {
-      this.flight.dash(d, this.ram.dashSpeed, this.ram.dashDuration);
+      // Toward the aim point (last frame's: the camera hasn't moved yet this frame).
+      const toward = this.dashToward.subVectors(this.aimPoint, d.position).normalize();
+      this.flight.dash(d, this.ram.dashSpeed, this.ram.dashDuration, toward, this.ram.maxTurn);
+      this.ramAttack.startDash(this.ram.dashDuration);
     }
+    this.ramAttack.steer(dt, d, this.flight, this.ramTargets);
     this.flight.update(dt, a, d);
+    // Horns before bodies: a ram connects before the bodies would bump.
+    const ramHit = this.ramAttack.update(dt, d, this.flight, this.ramTargets);
+    if (ramHit) {
+      this.bolts.spawnPuff(ramHit.point, 2.5);
+      this.dashEffects.shake(0.6);
+    }
     this.collide();
+    if (this.flight.sinceBump === 0) this.ramAttack.cancel(); // hit rock (or a body): the ram is spent
     this.aimCamera.update(d.position); // after the dragon moved, so the camera doesn't lag a frame
     this.haze?.update(this.camera.position.y);
-    this.dummy?.update(dt);
     this.dashEffects.update(dt, this.flight.dashing);
 
     // Aim assist: aim at the dragon itself. Near it, looking slows (sticky aim) and a
@@ -211,7 +231,7 @@ export class Game {
     if (target && this.assist.onTarget && this.headAim.inReach) {
       const lead = solveLead(this.bolts.muzzlePosition(this.dragon.head, this.muzzle), this.flight.velocity, this.bolts.muzzleSpeed, target.predict, this.bolts.lifetime, this.lead);
       this.dragon.head.getWorldDirection(this.headForward).negate(); // the head faces its local -Z
-      if (lead && lead.direction.angleTo(this.headForward) <= this.assist.params.maxBend) fireDirection = lead.direction;
+      if (lead && lead.direction.angleTo(this.headForward) <= this.assist.bendLimit) fireDirection = lead.direction;
     }
     this.reticle.update(fireDirection !== null, this.headAim.inReach);
     // After the head is aimed, so bolts leave along this frame's aim.
@@ -237,9 +257,14 @@ export class Game {
 
   /** Test the dragon's body spheres against every obstacle; bumps push it out and slow it. */
   private collide(): void {
+    this.collideWith(this.colliders);
+    if (this.dummy?.hittable) this.collideWith(this.dummyColliders); // its body: a bump, no damage
+  }
+
+  private collideWith(colliders: readonly Collider[]): void {
     const d = this.dragon.root;
     for (const sphere of this.dragon.collisionSpheres) {
-      for (const collider of this.colliders) {
+      for (const collider of colliders) {
         // Recomputed per collider: a bump moves and turns the dragon.
         const center = this.sphereCenter.copy(sphere.offset).applyQuaternion(d.quaternion).add(d.position);
         const depth = collider.resolveSphere(center, sphere.radius, this.contactNormal);
@@ -247,6 +272,7 @@ export class Game {
       }
     }
   }
+
 
   private render(): void {
     this.renderer.render(this.scene, this.camera);

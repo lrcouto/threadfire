@@ -2,6 +2,7 @@ import GUI from 'lil-gui';
 import * as THREE from 'three';
 import type { AimCamera } from '../camera/AimCamera';
 import type { BoltLauncher } from '../combat/BoltLauncher';
+import type { RamAttack } from '../combat/RamAttack';
 import type { RamDash } from '../combat/RamDash';
 import type { AltitudeHaze } from '../effects/AltitudeHaze';
 import type { AimAssist } from '../combat/AimAssist';
@@ -28,6 +29,7 @@ export interface Tunables {
   /** Target dragon circling the course, when the course is loaded. */
   dummy?: DummyFlyer;
   assist: AimAssist;
+  ramAttack: RamAttack;
   lights: { sky: THREE.HemisphereLight; sun: THREE.DirectionalLight };
 }
 
@@ -125,6 +127,8 @@ export class TuningPanel {
     assist.add(a, 'slowMouse', 0.1, 1, 0.05).name('sticky look speed, mouse');
     assist.add(a, 'slowPad', 0.1, 1, 0.05).name('sticky look speed, pad');
     assist.add(inDegrees('maxBend'), 'v', 0, 30, 0.5).name('max bolt bend (°)');
+    assist.add(a, 'nearDistance', 0, 300, 5).name('full assist within');
+    assist.add(a, 'farDistance', 50, 600, 5).name('no assist beyond');
     assist.close();
 
     if (t.dummy) {
@@ -157,6 +161,22 @@ export class TuningPanel {
     combat.add(t.ram, 'cooldown', 0, 10, 0.1).name('ram cooldown (s)');
     combat.add(t.ram, 'dashSpeed', 0, 200, 5).name('dash extra speed');
     combat.add(t.ram, 'dashDuration', 0, 2, 0.05).name('dash hold (s)');
+    const dashTurn = {
+      get v() { return Math.round(THREE.MathUtils.radToDeg(t.ram.maxTurn)); },
+      set v(x: number) { t.ram.maxTurn = THREE.MathUtils.degToRad(x); },
+    };
+    combat.add(dashTurn, 'v', 0, 180, 1).name('dash max turn to aim (°)');
+    combat.add(t.ramAttack, 'damage', 0, 100, 1).name('ram damage');
+    combat.add(t.ramAttack, 'hornRadius', 0.3, 4, 0.05).name('horn reach');
+    combat.add(t.ramAttack, 'knockback', 0, 80, 1).name('ram knockback');
+    combat.add(t.ramAttack, 'impactSpeedLoss', 0, 1, 0.05).name('ram speed loss');
+    combat.add(t.ramAttack, 'assist').name('ram assist');
+    const ramCone = {
+      get v() { return Math.round(THREE.MathUtils.radToDeg(t.ramAttack.assistCone)); },
+      set v(x: number) { t.ramAttack.assistCone = THREE.MathUtils.degToRad(x); },
+    };
+    combat.add(ramCone, 'v', 0, 30, 1).name('ram assist cone (°)');
+    combat.add(t.ramAttack, 'assistRate', 0, 3, 0.05).name('ram assist turn (rad/s)');
     combat.add(t.bolts, 'cooldown', 0.05, 2, 0.05).name('bolt cooldown (s)');
     combat.add(t.bolts, 'damage', 1, 100, 1).name('bolt damage');
     combat.add(t.bolts, 'muzzleSpeed', 50, 1000, 10).name('bolt speed');

@@ -276,3 +276,27 @@ export class ArchCollider implements Collider {
     return best;
   }
 }
+
+/**
+ * A sphere whose center is a live vector (it moves with whatever owns it, e.g. a
+ * dragon's body part), for bumping into other dragons.
+ */
+export class SphereCollider implements Collider {
+  readonly center: THREE.Vector3;
+  readonly radius: number;
+
+  constructor(center: THREE.Vector3, radius: number) {
+    this.center = center;
+    this.radius = radius;
+  }
+
+  resolveSphere(c: THREE.Vector3, r: number, outNormal: THREE.Vector3): number {
+    outNormal.subVectors(c, this.center);
+    const d = outNormal.length();
+    const depth = r + this.radius - d;
+    if (depth <= 0) return 0;
+    if (d > 1e-9) outNormal.divideScalar(d);
+    else outNormal.set(0, 1, 0);
+    return depth;
+  }
+}

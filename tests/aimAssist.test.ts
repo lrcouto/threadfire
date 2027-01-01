@@ -8,8 +8,8 @@ import { DummyFlyer } from '../src/entities/DummyFlyer';
 
 const deg = THREE.MathUtils.degToRad;
 const origin = new THREE.Vector3();
-/** A target at 300 along -Z, turned `angle` off to the side. */
-const targetAt = (angle: number) => new THREE.Vector3(Math.sin(angle) * 300, 0, -Math.cos(angle) * 300);
+/** A target `distance` along -Z (close: full assist), turned `angle` off to the side. */
+const targetAt = (angle: number, distance = 50) => new THREE.Vector3(Math.sin(angle) * distance, 0, -Math.cos(angle) * distance);
 const ahead = new THREE.Vector3(0, 0, -1);
 
 describe('AimAssist', () => {
@@ -37,6 +37,24 @@ describe('AimAssist', () => {
     expect(scale(deg(4), true)).toBeGreaterThan(scale(deg(1), true));
     expect(scale(deg(12), true)).toBe(1);
     expect(scale(deg(6), false)).toBe(1);
+  });
+
+  it('fades with distance: full close, weaker farther, none far away', () => {
+    const assist = new AimAssist();
+    const at = (distance: number) => {
+      assist.update(origin, ahead, targetAt(deg(3), distance), true);
+      return { on: assist.onTarget, strength: assist.strength, bend: assist.bendLimit, look: assist.lookScale };
+    };
+    const close = at(50), mid = at(180), far = at(320);
+    expect(close.strength).toBe(1);
+    expect(close.bend).toBeCloseTo(assist.params.maxBend, 9);
+    expect(close.on).toBe(true); // 3° inside the pad's 5° cone
+    expect(mid.strength).toBeGreaterThan(0);
+    expect(mid.strength).toBeLessThan(1);
+    expect(mid.bend).toBeLessThan(close.bend);
+    expect(mid.on).toBe(false); // cone shrunk to 5° × 0.5 = 2.5°
+    expect(mid.look).toBeGreaterThan(close.look);
+    expect([far.strength, far.bend, far.on, far.look]).toEqual([0, 0, false, 1]);
   });
 
   it('does nothing when off or without a target', () => {

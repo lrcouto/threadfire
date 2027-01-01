@@ -4,7 +4,7 @@ import { BoltLauncher, type BoltTarget, segmentHitsSphere } from '../src/combat/
 import { RamDash } from '../src/combat/RamDash';
 import { neutralActions } from '../src/input/actions';
 import { PillarCollider } from '../src/world/colliders';
-import { DT, fly, launch } from './helpers';
+import { DT, fly, forwardOf, launch } from './helpers';
 
 describe('BoltLauncher', () => {
   const setup = () => {
@@ -130,6 +130,27 @@ describe('FlightModel dash', () => {
     const base = distance(null);
     expect(distance(0)).toBeGreaterThan(base + 20);
     expect(distance(0.3)).toBeGreaterThan(distance(0));
+  });
+
+  it('dashes toward a given direction: body and velocity turn onto it', () => {
+    const { fm, obj } = launch();
+    const toward = new THREE.Vector3(-1, 0.6, -1).normalize(); // up and to the left, ~50° off
+    fm.dash(obj, 80, 0.3, toward, Math.PI / 2);
+    expect(forwardOf(obj).angleTo(toward)).toBeLessThan(1e-6);
+    expect(fm.velocity.clone().normalize().angleTo(toward)).toBeLessThan(1e-6);
+    fm.update(DT, neutralActions(), obj);
+    expect(fm.velocity.clone().normalize().angleTo(toward)).toBeLessThan(0.05);
+  });
+
+  it('turns at most maxTurn toward a direction behind, then dashes that way', () => {
+    for (const toward of [new THREE.Vector3(1, 0, 0.5).normalize(), new THREE.Vector3(0, 0, 1)]) {
+      const { fm, obj } = launch();
+      const before = forwardOf(obj);
+      fm.dash(obj, 80, 0.3, toward, Math.PI / 2);
+      const after = forwardOf(obj);
+      expect(THREE.MathUtils.radToDeg(before.angleTo(after))).toBeCloseTo(90, 3);
+      expect(after.angleTo(toward)).toBeLessThan(before.angleTo(toward)); // turned toward it
+    }
   });
 
   it('a bump ends the dash', () => {
