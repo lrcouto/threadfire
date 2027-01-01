@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { AimCamera } from '../camera/AimCamera';
 import { BoltLauncher } from '../combat/BoltLauncher';
+import { AimAssist } from '../combat/AimAssist';
+import { newLeadSolution, solveLead } from '../combat/lead';
 import { RamDash } from '../combat/RamDash';
 import { AltitudeHaze } from '../effects/AltitudeHaze';
 import { DashEffects } from '../effects/DashEffects';
@@ -10,6 +12,7 @@ import { Dragon } from '../entities/Dragon';
 import { DummyFlyer, findClearCircle } from '../entities/DummyFlyer';
 import { HeadAim } from '../entities/HeadAim';
 import { FlightModel } from '../flight/FlightModel';
+import { Reticle } from '../hud/Reticle';
 import { TargetHealthBar } from '../hud/TargetHealthBar';
 import { CombinedInput } from '../input/CombinedInput';
 import { GamepadInput } from '../input/GamepadInput';
@@ -34,8 +37,8 @@ const HAZE_COLOR = 0x9bafc1;
 const DUMMY_COLOR = 0x2fa3b5;
 const DUMMY_ACCENT = 0x1c3d5a;
 
-/** Distance along the line of sight where the head's aim and the crosshair meet. */
-const AIM_RANGE = 150;
+/** With no target to lead, how far along the line of sight the head's aim and the reticle meet. */
+const AIM_RANGE = 300;
 
 /**
  * Owns the renderer, scene, camera and frame loop.
@@ -52,7 +55,15 @@ export class Game {
   private readonly flight = new FlightModel();
   private readonly headAim = new HeadAim();
   private readonly aimPoint = new THREE.Vector3();
-  private readonly crosshair: HTMLDivElement;
+  private readonly reticle: Reticle;
+  private readonly lead = newLeadSolution();
+  private readonly muzzle = new THREE.Vector3();
+  private readonly targetMiddle = new THREE.Vector3();
+  private readonly assist = new AimAssist();
+  /** Which device aimed last: gamepad (stronger assist) or mouse. */
+  private usingPad = false;
+  private seenMouseMoves = 0;
+  private readonly headForward = new THREE.Vector3();
   private readonly colliders: Collider[];
   private readonly contactNormal = new THREE.Vector3();
   private readonly sphereCenter = new THREE.Vector3();
@@ -143,11 +154,10 @@ export class Game {
       routeLine,
       haze: this.haze,
       dummy: this.dummy,
+      assist: this.assist,
       lights: { sky: this.skyLight, sun: this.sun },
     });
-    this.crosshair = document.createElement('div');
-    this.crosshair.className = 'crosshair';
-    container.appendChild(this.crosshair);
+    this.reticle = new Reticle(container);
 
     window.addEventListener('resize', this.onResize);
   }
@@ -181,13 +191,31 @@ export class Game {
     this.dummy?.update(dt);
     this.dashEffects.update(dt, this.flight.dashing);
 
-    // The head aims at a point far along the camera's line of sight, so the breath line
-    // and the crosshair converge there.
-    this.aimPoint.copy(this.camera.position).addScaledVector(this.aimCamera.aimDirection, AIM_RANGE);
+    // Aim assist: aim at the dragon itself. Near it, looking slows (sticky aim) and a
+    // bolt fired goes along the lead, so it hits without aiming ahead. No lead is drawn.
+    const target = this.dummy?.hittable ? this.dummy : undefined;
+    const targetMiddle = target ? target.predict(0, this.targetMiddle) : null;
+    if (this.gamepad.active) this.usingPad = true;
+    if (this.aimCamera.mouseMoves !== this.seenMouseMoves) {
+      this.seenMouseMoves = this.aimCamera.mouseMoves;
+      this.usingPad = false;
+    }
+    this.assist.update(this.camera.position, this.aimCamera.aimDirection, targetMiddle, this.usingPad);
+    this.aimCamera.lookScale = this.assist.lookScale; // applies to the next look input
+    // The head aims along the line of sight at the target's distance (or AIM_RANGE), so
+    // bolts cross the reticle there despite the head sitting below the camera.
+    const range = targetMiddle ? this.camera.position.distanceTo(targetMiddle) : AIM_RANGE;
+    this.aimPoint.copy(this.camera.position).addScaledVector(this.aimCamera.aimDirection, range);
     this.headAim.update(dt, this.aimPoint, this.dragon);
-    this.crosshair.classList.toggle('out-of-reach', !this.headAim.inReach);
+    let fireDirection: THREE.Vector3 | null = null;
+    if (target && this.assist.onTarget && this.headAim.inReach) {
+      const lead = solveLead(this.bolts.muzzlePosition(this.dragon.head, this.muzzle), this.flight.velocity, this.bolts.muzzleSpeed, target.predict, this.bolts.lifetime, this.lead);
+      this.dragon.head.getWorldDirection(this.headForward).negate(); // the head faces its local -Z
+      if (lead && lead.direction.angleTo(this.headForward) <= this.assist.params.maxBend) fireDirection = lead.direction;
+    }
+    this.reticle.update(fireDirection !== null, this.headAim.inReach);
     // After the head is aimed, so bolts leave along this frame's aim.
-    this.bolts.update(dt, a.fire, this.dragon.head, this.flight.velocity, this.colliders, this.dummy ? [this.dummy] : []);
+    this.bolts.update(dt, a.fire, this.dragon.head, this.flight.velocity, this.colliders, target ? [target] : [], fireDirection);
     if (this.dummy && this.dummyBar)
       this.dummyBar.update(this.camera, this.dummy.position, this.dummy.health / this.dummy.maxHealth, window.innerWidth, window.innerHeight);
 

@@ -122,6 +122,16 @@ export class DummyFlyer implements BoltTarget {
     return this.dragon.root.visible ? this.dragon.root.position : null;
   }
 
+  /**
+   * Where the middle of its body will be `t` seconds from now, if it keeps flying (for
+   * leading shots). Exact on the circle, so the lead follows the curve.
+   */
+  readonly predict = (t: number, out: THREE.Vector3): THREE.Vector3 => {
+    const angle = this.angle + (this.paused ? 0 : (this.path.direction * this.speed * t) / Math.max(this.path.radius, 1));
+    poseOnCircle(this.path, angle, this.speed, out, predictQuat);
+    return out.add(predictOffset.copy(BODY_MIDDLE).applyQuaternion(predictQuat));
+  };
+
   hit(damage: number, _point: THREE.Vector3): void {
     if (!this.hittable) return;
     this.health = Math.max(0, this.health - damage);
@@ -171,3 +181,7 @@ export class DummyFlyer implements BoltTarget {
 }
 
 const FORWARD = new THREE.Vector3(0, 0, -1);
+/** Middle of the hit spheres along the body (hips z 0.5 to head z -2.15), local frame. */
+const BODY_MIDDLE = new THREE.Vector3(0, 0.1, -0.8);
+const predictQuat = new THREE.Quaternion();
+const predictOffset = new THREE.Vector3();

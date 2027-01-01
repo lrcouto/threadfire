@@ -22,22 +22,80 @@ canvas {
   pointer-events: none; /* clicks go through to the canvas */
 }
 
-/* Aim point: the camera looks exactly through the screen center. */
-.crosshair {
+/* Aim reticle (Reticle): the camera looks exactly through the screen center.
+   A ring with a center dot; corner brackets close in when a shot would hit. */
+.reticle {
   position: fixed;
   top: 50%;
   left: 50%;
-  width: 6px;
-  height: 6px;
-  margin: -3px 0 0 -3px;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border: 2px solid rgb(255 255 255 / 0.85);
   border-radius: 50%;
-  background: rgb(255 255 255 / 0.8);
+  box-shadow: 0 0 2px rgb(0 0 0 / 0.6);
   pointer-events: none;
+  transition: border-color 0.08s, transform 0.08s;
 }
+.reticle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.9);
+}
+.reticle i {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border: 0 solid #ff4a3a;
+  opacity: 0;
+  transition: opacity 0.08s, inset 0.08s;
+}
+.reticle i.tl { top: -10px; left: -10px; border-top-width: 2px; border-left-width: 2px; }
+.reticle i.tr { top: -10px; right: -10px; border-top-width: 2px; border-right-width: 2px; }
+.reticle i.bl { bottom: -10px; left: -10px; border-bottom-width: 2px; border-left-width: 2px; }
+.reticle i.br { bottom: -10px; right: -10px; border-bottom-width: 2px; border-right-width: 2px; }
 
-/* The head can't turn far enough to face the aim point. */
-.crosshair.out-of-reach {
-  background: rgb(255 70 70 / 0.9);
+/* A bolt fired now would hit: red, and the brackets close in. */
+.reticle.on-target {
+  border-color: #ff4a3a;
+  transform: scale(0.85);
+}
+.reticle.on-target::after { background: #ff4a3a; }
+.reticle.on-target i { opacity: 1; }
+.reticle.on-target i.tl { top: -5px; left: -5px; }
+.reticle.on-target i.tr { top: -5px; right: -5px; }
+.reticle.on-target i.bl { bottom: -5px; left: -5px; }
+.reticle.on-target i.br { bottom: -5px; right: -5px; }
+
+/* The neck can't turn far enough to fire where you're looking: greyed out, with an X. */
+.reticle.out-of-reach {
+  border-color: rgb(160 160 160 / 0.5);
+  border-style: dashed;
+}
+.reticle.out-of-reach::after {
+  width: 12px;
+  height: 2px;
+  margin: -1px 0 0 -6px;
+  border-radius: 0;
+  background: rgb(200 200 200 / 0.7);
+  transform: rotate(45deg);
+}
+.reticle.out-of-reach::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 12px;
+  height: 2px;
+  margin: -1px 0 0 -6px;
+  background: rgb(200 200 200 / 0.7);
+  transform: rotate(-45deg);
 }
 
 /* Ram dash tunnel vision: dark edges whose clear center shrinks as --close goes 0 → 1.

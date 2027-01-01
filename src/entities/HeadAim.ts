@@ -7,9 +7,9 @@ import type { Dragon } from './Dragon';
  */
 export class HeadAim {
   /** Max head turn left/right from straight ahead, radians. */
-  maxYaw = THREE.MathUtils.degToRad(70);
+  maxYaw = THREE.MathUtils.degToRad(110);
   /** Max head turn up/down, radians. */
-  maxPitch = THREE.MathUtils.degToRad(45);
+  maxPitch = THREE.MathUtils.degToRad(75);
   /** How fast the head catches up with the target angles (1/s). */
   response = 12;
 

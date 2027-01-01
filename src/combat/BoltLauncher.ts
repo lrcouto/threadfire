@@ -74,6 +74,7 @@ export class BoltLauncher {
   private readonly normal = new THREE.Vector3();
   private readonly direction = new THREE.Vector3();
   private readonly previous = new THREE.Vector3();
+  private readonly bend = new THREE.Quaternion();
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -97,11 +98,13 @@ export class BoltLauncher {
     carrierVelocity: THREE.Vector3,
     colliders: readonly Collider[],
     targets: readonly BoltTarget[] = [],
+    /** Fire along this (unit, world) instead of where the head points: aim assist. */
+    fireDirection: THREE.Vector3 | null = null,
   ): boolean {
     this.sinceShot += dt;
     const fired = wantFire && this.sinceShot >= this.cooldown;
     if (fired) {
-      this.launch(head, carrierVelocity);
+      this.launch(head, carrierVelocity, fireDirection);
       this.sinceShot = 0;
     }
     this.updateBolts(dt, colliders, targets);
@@ -109,17 +112,28 @@ export class BoltLauncher {
     return fired;
   }
 
+  /** Where bolts leave `head` (its snout tip), in world space. */
+  muzzlePosition(head: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 {
+    head.updateWorldMatrix(true, false);
+    return head.localToWorld(out.copy(MUZZLE));
+  }
+
   /** Bolts in flight (read-only view, for tests and debugging). */
   get inFlight(): number {
     return this.active.length;
   }
 
-  private launch(head: THREE.Object3D, carrierVelocity: THREE.Vector3): void {
+  private launch(head: THREE.Object3D, carrierVelocity: THREE.Vector3, fireDirection: THREE.Vector3 | null): void {
     head.updateWorldMatrix(true, false); // the head was just re-aimed this frame
     const bolt = this.spareBolts.pop() ?? this.newBolt();
     head.localToWorld(bolt.mesh.position.copy(MUZZLE));
     head.getWorldQuaternion(bolt.mesh.quaternion);
     this.direction.set(0, 0, -1).applyQuaternion(bolt.mesh.quaternion);
+    if (fireDirection) {
+      // Turn the bolt (mesh included) from where the head points onto the given direction.
+      bolt.mesh.quaternion.premultiply(this.bend.setFromUnitVectors(this.direction, fireDirection));
+      this.direction.copy(fireDirection);
+    }
     bolt.velocity.copy(this.direction).multiplyScalar(this.muzzleSpeed).add(carrierVelocity);
     bolt.age = 0;
     this.scene.add(bolt.mesh);

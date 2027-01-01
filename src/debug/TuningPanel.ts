@@ -4,6 +4,7 @@ import type { AimCamera } from '../camera/AimCamera';
 import type { BoltLauncher } from '../combat/BoltLauncher';
 import type { RamDash } from '../combat/RamDash';
 import type { AltitudeHaze } from '../effects/AltitudeHaze';
+import type { AimAssist } from '../combat/AimAssist';
 import type { DashEffects } from '../effects/DashEffects';
 import type { DummyFlyer } from '../entities/DummyFlyer';
 import type { GamepadInput } from '../input/GamepadInput';
@@ -26,6 +27,7 @@ export interface Tunables {
   haze?: AltitudeHaze;
   /** Target dragon circling the course, when the course is loaded. */
   dummy?: DummyFlyer;
+  assist: AimAssist;
   lights: { sky: THREE.HemisphereLight; sun: THREE.DirectionalLight };
 }
 
@@ -108,6 +110,22 @@ export class TuningPanel {
       haze.add(h, 'hazeNear', 0, 300, 5).name('fog near when thick');
       haze.add(h, 'hazeFar', 50, 1500, 10).name('fog far when thick');
     }
+
+    const a = t.assist.params;
+    const inDegrees = (key: 'magnetMouse' | 'magnetPad' | 'stickyMouse' | 'stickyPad' | 'maxBend') => ({
+      get v() { return Math.round(THREE.MathUtils.radToDeg(a[key]) * 10) / 10; },
+      set v(x: number) { a[key] = THREE.MathUtils.degToRad(x); },
+    });
+    const assist = this.gui.addFolder('Aim assist');
+    assist.add(a, 'enabled').name('aim assist');
+    assist.add(inDegrees('magnetMouse'), 'v', 0, 10, 0.1).name('magnet, mouse (°)');
+    assist.add(inDegrees('magnetPad'), 'v', 0, 15, 0.1).name('magnet, pad (°)');
+    assist.add(inDegrees('stickyMouse'), 'v', 0, 15, 0.1).name('sticky cone, mouse (°)');
+    assist.add(inDegrees('stickyPad'), 'v', 0, 25, 0.1).name('sticky cone, pad (°)');
+    assist.add(a, 'slowMouse', 0.1, 1, 0.05).name('sticky look speed, mouse');
+    assist.add(a, 'slowPad', 0.1, 1, 0.05).name('sticky look speed, pad');
+    assist.add(inDegrees('maxBend'), 'v', 0, 30, 0.5).name('max bolt bend (°)');
+    assist.close();
 
     if (t.dummy) {
       const dummy = this.gui.addFolder('Dummy');
