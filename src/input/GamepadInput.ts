@@ -43,6 +43,8 @@ export class GamepadInput implements ActionSource {
   readonly actions: FlightActions = neutralActions();
   /** Right stick after deadzone and curve, -1..1 each. x + = look right, y + = look up. */
   readonly look = { x: 0, y: 0 };
+  /** True this frame if any stick is off center or any button is pressed (which device is in use). */
+  active = false;
 
   /** Stick values below this (0..1) count as centered: sticks never rest at exactly 0. */
   deadzone = 0.15;
@@ -66,6 +68,7 @@ export class GamepadInput implements ActionSource {
     if (!pad) {
       Object.assign(this.actions, neutralActions());
       this.look.x = this.look.y = 0;
+      this.active = false;
       return;
     }
 
@@ -88,6 +91,7 @@ export class GamepadInput implements ActionSource {
 
     this.look.x = stick(AXIS.RX);
     this.look.y = -stick(AXIS.RY); // up is negative on the axis; make + = look up
+    this.active = [AXIS.LX, AXIS.LY, AXIS.RX, AXIS.RY].some((i) => stick(i) !== 0) || pad.buttons.some((btn) => btn.pressed);
   }
 
   dispose(): void {}

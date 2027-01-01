@@ -108,6 +108,7 @@ export class FlightModel {
   private readonly targetRates = new THREE.Vector3();
   private readonly turn = new THREE.Quaternion();
   private readonly deflected = new THREE.Vector3();
+  private readonly dashAxis = new THREE.Vector3();
   private readonly ceilingAxis = new THREE.Vector3();
 
   constructor(params: FlightParams = DEFAULT_FLIGHT_PARAMS) {
@@ -236,11 +237,38 @@ export class FlightModel {
   }
 
   /**
-   * Burst of speed along the nose (ram dash): `extraSpeed` on top of the current speed,
-   * held for `duration` seconds, then easing back via speedResponse.
+   * A ram connecting: the dash ends and `speedLoss` (0..1) of the speed goes, but the
+   * heading is kept (unlike a bump, which turns the nose away). Counts as a bump for
+   * `sinceBump`.
    */
-  dash(obj: THREE.Object3D, extraSpeed: number, duration: number): void {
+  impact(speedLoss: number): void {
+    this.dashLeft = 0;
+    this.speed *= 1 - speedLoss;
+    this.velocity.multiplyScalar(1 - speedLoss);
+    this.sinceBump = 0;
+  }
+
+  /**
+   * Burst of speed along the nose (ram dash): `extraSpeed` on top of the current speed,
+   * held for `duration` seconds, then easing back via speedResponse. With `toward` (a
+   * unit direction), the body first turns to face it, by at most `maxTurn` radians.
+   */
+  dash(obj: THREE.Object3D, extraSpeed: number, duration: number, toward?: THREE.Vector3, maxTurn = Math.PI): void {
     this.readAxes(obj);
+    if (toward) {
+      const angle = this.forward.angleTo(toward);
+      if (angle > 1e-5) {
+        const target = this.deflected.copy(toward);
+        if (angle > maxTurn) {
+          // Only part of the way: turn the nose toward `toward` by maxTurn.
+          const axis = this.dashAxis.crossVectors(this.forward, toward);
+          if (axis.lengthSq() < 1e-10) axis.set(0, 1, 0); // straight behind: turn about up
+          target.copy(this.forward).applyAxisAngle(axis.normalize(), maxTurn);
+        }
+        obj.quaternion.premultiply(this.turn.setFromUnitVectors(this.forward, target));
+        this.readAxes(obj);
+      }
+    }
     this.brakeHeldFor = 0; // a dash breaks out of a hover
     this.hovering = false;
     this.speed += extraSpeed;

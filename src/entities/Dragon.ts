@@ -105,6 +105,19 @@ export class Dragon {
     this.head.quaternion.setFromEuler(this.headEuler).premultiply(this.neckTiltInverse);
   }
 
+  /**
+   * Glow white by `amount` (0 = normal, 1 = full white), e.g. as hit feedback. Each
+   * dragon has its own materials, so this only affects this dragon.
+   */
+  setFlash(amount: number): void {
+    this.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const m = obj.material as THREE.MeshStandardMaterial;
+        m.emissive.setScalar(amount);
+      }
+    });
+  }
+
   /** Free GPU resources. Call when the dragon is removed for good. */
   dispose(): void {
     const materials = new Set<THREE.Material>();

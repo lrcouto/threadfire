@@ -30,6 +30,10 @@ export class AimCamera {
   /** Gamepad look speed at full stick, radians per second. */
   stickYawSpeed = 3;
   stickPitchSpeed = 2;
+  /** Multiplier on mouse and stick look speed, set each frame by aim assist (sticky aim). */
+  lookScale = 1;
+  /** Counts mouse look movements, so the game can tell which device was used last. */
+  mouseMoves = 0;
 
   /** Unit vector the camera looks along. Updated in update(). */
   readonly aimDirection = new THREE.Vector3(0, 0, -1);
@@ -53,8 +57,8 @@ export class AimCamera {
 
   /** Turn the view from a stick: x + = right, y + = up, each -1..1. Call before update(). */
   addStickLook(x: number, y: number, dt: number): void {
-    this.yaw -= x * this.stickYawSpeed * dt;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + y * this.stickPitchSpeed * dt, -this.maxPitch, this.maxPitch);
+    this.yaw -= x * this.stickYawSpeed * this.lookScale * dt;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + y * this.stickPitchSpeed * this.lookScale * dt, -this.maxPitch, this.maxPitch);
   }
 
   /** Place the camera relative to the target's position. Call once per frame, after the target moved. */
@@ -81,8 +85,9 @@ export class AimCamera {
   private onMouseMove = (e: MouseEvent): void => {
     if (!this.locked) return;
     // movementX/Y are raw deltas in pixels; they keep coming even though the cursor is hidden.
-    this.yaw -= e.movementX * this.sensitivity; // mouse right → look right
-    this.pitch -= e.movementY * this.sensitivity; // mouse up (negative Y) → look up
+    if (e.movementX || e.movementY) this.mouseMoves++;
+    this.yaw -= e.movementX * this.sensitivity * this.lookScale; // mouse right → look right
+    this.pitch -= e.movementY * this.sensitivity * this.lookScale; // mouse up (negative Y) → look up
     this.pitch = THREE.MathUtils.clamp(this.pitch, -this.maxPitch, this.maxPitch);
   };
 

@@ -2,9 +2,12 @@ import GUI from 'lil-gui';
 import * as THREE from 'three';
 import type { AimCamera } from '../camera/AimCamera';
 import type { BoltLauncher } from '../combat/BoltLauncher';
+import type { RamAttack } from '../combat/RamAttack';
 import type { RamDash } from '../combat/RamDash';
 import type { AltitudeHaze } from '../effects/AltitudeHaze';
+import type { AimAssist } from '../combat/AimAssist';
 import type { DashEffects } from '../effects/DashEffects';
+import type { DummyFlyer } from '../entities/DummyFlyer';
 import type { GamepadInput } from '../input/GamepadInput';
 import type { HeadAim } from '../entities/HeadAim';
 import type { FlightModel } from '../flight/FlightModel';
@@ -23,6 +26,10 @@ export interface Tunables {
   routeLine?: THREE.Object3D;
   /** Fog closing in near the ceiling, when the course is loaded. */
   haze?: AltitudeHaze;
+  /** Target dragon circling the course, when the course is loaded. */
+  dummy?: DummyFlyer;
+  assist: AimAssist;
+  ramAttack: RamAttack;
   lights: { sky: THREE.HemisphereLight; sun: THREE.DirectionalLight };
 }
 
@@ -106,6 +113,36 @@ export class TuningPanel {
       haze.add(h, 'hazeFar', 50, 1500, 10).name('fog far when thick');
     }
 
+    const a = t.assist.params;
+    const inDegrees = (key: 'magnetMouse' | 'magnetPad' | 'stickyMouse' | 'stickyPad' | 'maxBend') => ({
+      get v() { return Math.round(THREE.MathUtils.radToDeg(a[key]) * 10) / 10; },
+      set v(x: number) { a[key] = THREE.MathUtils.degToRad(x); },
+    });
+    const assist = this.gui.addFolder('Aim assist');
+    assist.add(a, 'enabled').name('aim assist');
+    assist.add(inDegrees('magnetMouse'), 'v', 0, 10, 0.1).name('magnet, mouse (°)');
+    assist.add(inDegrees('magnetPad'), 'v', 0, 15, 0.1).name('magnet, pad (°)');
+    assist.add(inDegrees('stickyMouse'), 'v', 0, 15, 0.1).name('sticky cone, mouse (°)');
+    assist.add(inDegrees('stickyPad'), 'v', 0, 25, 0.1).name('sticky cone, pad (°)');
+    assist.add(a, 'slowMouse', 0.1, 1, 0.05).name('sticky look speed, mouse');
+    assist.add(a, 'slowPad', 0.1, 1, 0.05).name('sticky look speed, pad');
+    assist.add(inDegrees('maxBend'), 'v', 0, 30, 0.5).name('max bolt bend (°)');
+    assist.add(a, 'nearDistance', 0, 300, 5).name('full assist within');
+    assist.add(a, 'farDistance', 50, 600, 5).name('no assist beyond');
+    assist.close();
+
+    if (t.dummy) {
+      const dummy = this.gui.addFolder('Dummy');
+      dummy.add(t.dummy, 'paused');
+      dummy.add(t.dummy, 'speed', 0, 150, 1);
+      dummy.add(t.dummy, 'maxHealth', 10, 500, 10).name('max health');
+      dummy.add(t.dummy, 'respawnDelay', 0.5, 15, 0.5).name('respawn (s)');
+      dummy.add(t.dummy.path, 'radius', 30, 200, 1);
+      dummy.add(t.dummy.path, 'y', 0, 260, 1).name('height (absolute)');
+      dummy.add(t.dummy.path, 'direction', { anticlockwise: 1, clockwise: -1 });
+      dummy.close();
+    }
+
     const light = this.gui.addFolder('Lighting');
     light.add(t.lights.sky, 'intensity', 0, 4, 0.05).name('sky light');
     light.addColor(hexProxy(t.lights.sky.color), 'hex').name('sky light color (from above)');
@@ -124,10 +161,25 @@ export class TuningPanel {
     combat.add(t.ram, 'cooldown', 0, 10, 0.1).name('ram cooldown (s)');
     combat.add(t.ram, 'dashSpeed', 0, 200, 5).name('dash extra speed');
     combat.add(t.ram, 'dashDuration', 0, 2, 0.05).name('dash hold (s)');
-    combat.add(t.bolts, 'maxCharges', 1, 10, 1).name('bolts per magazine');
-    combat.add(t.bolts, 'rechargeDelay', 0, 10, 0.1).name('bolt recharge (s)');
-    combat.add(t.bolts, 'fireInterval', 0.05, 1, 0.01).name('bolt interval (s)');
-    combat.add(t.bolts, 'muzzleSpeed', 50, 600, 10).name('bolt speed');
+    const dashTurn = {
+      get v() { return Math.round(THREE.MathUtils.radToDeg(t.ram.maxTurn)); },
+      set v(x: number) { t.ram.maxTurn = THREE.MathUtils.degToRad(x); },
+    };
+    combat.add(dashTurn, 'v', 0, 180, 1).name('dash max turn to aim (°)');
+    combat.add(t.ramAttack, 'damage', 0, 100, 1).name('ram damage');
+    combat.add(t.ramAttack, 'hornRadius', 0.3, 4, 0.05).name('horn reach');
+    combat.add(t.ramAttack, 'knockback', 0, 80, 1).name('ram knockback');
+    combat.add(t.ramAttack, 'impactSpeedLoss', 0, 1, 0.05).name('ram speed loss');
+    combat.add(t.ramAttack, 'assist').name('ram assist');
+    const ramCone = {
+      get v() { return Math.round(THREE.MathUtils.radToDeg(t.ramAttack.assistCone)); },
+      set v(x: number) { t.ramAttack.assistCone = THREE.MathUtils.degToRad(x); },
+    };
+    combat.add(ramCone, 'v', 0, 30, 1).name('ram assist cone (°)');
+    combat.add(t.ramAttack, 'assistRate', 0, 3, 0.05).name('ram assist turn (rad/s)');
+    combat.add(t.bolts, 'cooldown', 0.05, 2, 0.05).name('bolt cooldown (s)');
+    combat.add(t.bolts, 'damage', 1, 100, 1).name('bolt damage');
+    combat.add(t.bolts, 'muzzleSpeed', 50, 1000, 10).name('bolt speed');
     combat.add(t.bolts, 'lifetime', 0.2, 5, 0.1).name('bolt lifetime (s)');
     combat.add(t.dashEffects, 'fovChange', -30, 30, 1).name('dash FOV change °');
     combat.add(t.dashEffects, 'vignetteStrength', 0, 1, 0.05).name('dash tunnel vision');

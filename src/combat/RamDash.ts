@@ -1,6 +1,7 @@
 /**
  * Ram ability: a forward burst of speed on the ram button, then a cooldown.
- * Only decides *when* to dash; the flight model applies it. Hit detection comes with M3.
+ * Only decides *when* to dash; the flight model applies it, toward the aim point.
+ * Hits are `RamAttack`'s.
  */
 export class RamDash {
   /** Seconds between dashes. */
@@ -9,6 +10,8 @@ export class RamDash {
   dashSpeed = 80;
   /** Seconds the extra speed is held before it eases off: longer = the dash goes further. */
   dashDuration = 0.3;
+  /** The dash heads toward the aim point, turning the body by at most this (radians). */
+  maxTurn = Math.PI / 2;
 
   private remaining = 0;
   private wasHeld = false;
